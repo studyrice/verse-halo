@@ -18,6 +18,9 @@ final class SettingsScreen extends Screen {
         row = 0;
         add(() -> "Lyrics: " + onOff(c.on), () -> c.on = !c.on);
         add(() -> "Translation: " + onOff(c.translate), () -> c.translate = !c.translate);
+        add(() -> "Move on screen", () -> { onClose(); Halo.openEdit = true; });
+        add(() -> "Line spacing: " + c.spacing, () -> c.spacing = c.spacing >= 24 ? 0 : c.spacing + 4);
+        add(() -> "Hide when zoomed: " + onOff(c.hideZoom), () -> c.hideZoom = !c.hideZoom);
         add(() -> "Position: " + PLACES[Math.floorMod(c.position, 5)], () -> c.position = Math.floorMod(c.position + 1, 5));
         add(() -> "Color: " + Halo.COLOR_NAMES[Math.floorMod(c.color, 9)], () -> c.color = Math.floorMod(c.color + 1, 9));
         add(() -> "Color text: " + onOff(c.tint), () -> c.tint = !c.tint);
@@ -29,7 +32,7 @@ final class SettingsScreen extends Screen {
         add(() -> "Follow view: " + onOff(c.follow), () -> c.follow = !c.follow);
         add(() -> "Song card: " + onOff(c.card), () -> c.card = !c.card);
         add(() -> "Cover art: " + onOff(c.cover), () -> c.cover = !c.cover);
-        add(() -> "Card corner: " + CORNERS[Math.floorMod(c.corner, 4)], () -> c.corner = Math.floorMod(c.corner + 1, 4));
+        add(() -> "Card corner: " + CORNERS[Math.floorMod(c.corner, 4)], () -> { c.corner = Math.floorMod(c.corner + 1, 4); c.cardX = c.cardY = -1; });
         add(() -> "Size: " + c.size + "%", () -> c.size = c.size >= 200 ? 50 : c.size + 25);
         add(() -> "Distance: " + c.distance, () -> c.distance = c.distance >= 15 ? 3 : c.distance + 2);
         add(() -> "Height: " + c.height, () -> c.height = c.height >= 4 ? -1 : c.height + 1);
@@ -40,7 +43,7 @@ final class SettingsScreen extends Screen {
     private static String onOff(boolean b) { return b ? "On" : "Off"; }
 
     private void add(Supplier<String> label, Runnable click) {
-        int x = width / 2 - 155 + (row % 2) * 160, y = height / 2 - 100 + (row / 2) * 22;
+        int x = width / 2 - 155 + (row % 2) * 160, y = Math.max(4, height / 2 - 120) + (row / 2) * 22;
         row++;
         addRenderableWidget(Button.builder(Component.literal(label.get()), b -> {
             click.run();

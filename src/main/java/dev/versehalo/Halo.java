@@ -18,7 +18,22 @@ public class Halo implements ClientModInitializer {
     private static final double PIXEL = 0.045; // blocks per font pixel
     private static final Gson GSON = new Gson();
     static Config cfg = new Config();
-    static volatile boolean moved;
+    static volatile boolean moved, openEdit;
+    static int boxX, boxY, boxW, boxH; // where the card was last drawn
+
+    static boolean overCard(double x, double y) {
+        return x >= boxX && x <= boxX + boxW && y >= boxY && y <= boxY + boxH;
+    }
+
+    /** The field of view actually being drawn, so zoom is followed. Falls back to the option. */
+    private static double fov(Minecraft mc) {
+        try {
+            Object camera = mc.gameRenderer.getClass().getMethod("mainCamera").invoke(mc.gameRenderer);
+            var method = camera.getClass().getDeclaredMethod("getFov");
+            method.setAccessible(true);
+            return ((Number) method.invoke(camera)).doubleValue();
+        } catch (ReflectiveOperationException e) { return mc.options.fov().get(); }
+    }
     private static Path cfgFile;
     private Vec3 eye, fwd, rgt, up;
     private double focal;
@@ -32,7 +47,9 @@ public class Halo implements ClientModInitializer {
     static final class Config {
         boolean on = true, glow = true, card = true, follow = false;
         boolean translate = true, cover = true, chroma = false, wave = false, bounce = true, tint = false;
-        int position = 0, corner = 0, dim = 35;
+        int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
+        boolean hideZoom = true;
+        double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
         int size = 100, distance = 7, height = 1, offset = 0, color = 0;
     }
 
@@ -65,6 +82,9 @@ public class Halo implements ClientModInitializer {
 
         if (moved) { moved = false; anchors.clear(); }
         card(g, mc, s);
+        if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
+        double fov = fov(mc);
+        if (cfg.hideZoom && fov < mc.options.fov().get() * 0.7) return;
         if (cfg.translate) Translate.song(s.lines()); // each line is only requested once
 
         // camera basis, once per frame
@@ -78,17 +98,31 @@ public class Halo implements ClientModInitializer {
         rgt = new Vec3(-cy, 0, -sy);
         up = new Vec3(-sy * sp, cp, cy * sp);
         eye = view.isFirstPerson() ? head : head.subtract(fwd.scale(4));
-        focal = g.guiHeight() / 2.0 / Math.tan(Math.toRadians(mc.options.fov().get()) / 2);
+        focal = g.guiHeight() / 2.0 / Math.tan(Math.toRadians(fov) / 2);
 
         long t = s.now() + cfg.offset;
+        List<Lrc.Line> showing = new ArrayList<>();
         for (Lrc.Line line : s.lines()) {
             if (t < line.start()) break; // lines are in time order
-            if (t > line.end() + 2500) continue;
+            if (t <= line.end() + 2500) showing.add(line);
+        }
+        double lift = 0;
+        for (int i = showing.size() - 1; i >= 0; i--) { // newest sits at the anchor, older ones above
+            Lrc.Line line = showing.get(i);
             float alpha = Math.min(1f, (t - line.start()) / 250f);
             if (t > line.end()) alpha = 1f - (t - line.end()) / 2500f;
             Anchor at = cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
-            line(g, mc, at, line, t, alpha);
+            if (i < showing.size() - 1) lift += height(line) + cfg.spacing;
+            line(g, mc, new Anchor(at.pos.add(0, lift * PIXEL * cfg.size / 100.0, 0), at.yaw), line, t, alpha);
         }
+    }
+
+    private int rowPitch() { return 11 + cfg.spacing / 2; }
+
+    private int height(Lrc.Line line) {
+        int h = layout(line.text()).size() * rowPitch();
+        String english = cfg.translate ? Translate.get(line.text()) : null;
+        return english == null ? h : h + layout(english).size() * 9;
     }
 
     private Anchor anchor(Vec3 head, double yaw) {
@@ -100,34 +134,44 @@ public class Halo implements ClientModInitializer {
     }
 
     private void card(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s) {
-        boolean right = cfg.corner % 2 == 1, bottom = cfg.corner >= 2;
         boolean art = cfg.cover && s.art() != null;
         String[] credit = s.credit().isEmpty() ? new String[0] : s.credit().split("\n");
-        String head = s.title() + " - " + s.artist();
-        int size = art ? 48 : 0, textW = cfg.card ? mc.font.width(head) + 10 : 0;
-        int w = size + textW, h = art ? 48 : cfg.card ? 18 : 0;
-        int x = right ? g.guiWidth() - w - 6 : 6;
-        int y = bottom ? g.guiHeight() - h - 48 : 6;
+        String title = s.title() + " - " + s.artist();
+        int size = art ? 48 : 0;
+        int w = size + (cfg.card ? mc.font.width(title) + 10 : 0), h = art ? 48 : cfg.card ? 18 : 0;
+        float scale = cfg.cardScale / 100f;
+        boxW = (int) (w * scale);
+        boxH = (int) (h * scale);
+        if (cfg.cardX >= 0) { // dragged in the editor
+            boxX = (int) (cfg.cardX * g.guiWidth());
+            boxY = (int) (cfg.cardY * g.guiHeight());
+        } else {
+            boxX = cfg.corner % 2 == 1 ? g.guiWidth() - boxW - 6 : 6;
+            boxY = cfg.corner >= 2 ? g.guiHeight() - boxH - 48 : 6;
+        }
+        boolean right = boxX + boxW / 2 > g.guiWidth() / 2, bottom = boxY > g.guiHeight() / 2;
+
+        g.pose().pushMatrix();
+        g.pose().translate(boxX, boxY);
+        g.pose().scale(scale);
         if (cfg.card) {
-            g.fill(x + size, y, x + w, y + 18, 0x90101018);
-            g.text(mc.font, head, x + size + 5, y + 5, 0xFFFFFFFF, true);
+            g.fill(size, 0, w, 18, 0x90101018);
+            g.text(mc.font, title, size + 5, 5, 0xFFFFFFFF, true);
+        }
+        // source credit, required by Spicy Lyrics; stays on even with the song card off
+        int y = bottom ? -credit.length * 10 - 2 : h + 4;
+        for (String part : credit) {
+            g.text(mc.font, part, right ? w - mc.font.width(part) : 0, y, 0xFFBBBBBB, true);
+            y += 10;
         }
         if (art) {
-            g.pose().pushMatrix();
-            g.pose().translate(x, y);
             g.pose().scale(48f / Spotify.ART);
             for (int i = 0; i < s.art().length; i++) {
                 int px = i % Spotify.ART, py = i / Spotify.ART;
                 g.fill(px, py, px + 1, py + 1, s.art()[i]);
             }
-            g.pose().popMatrix();
         }
-        // source credit, required by Spicy Lyrics; stays on even with the song card off
-        int cy = bottom ? y - credit.length * 10 - 2 : y + h + 4;
-        for (String part : credit) {
-            g.text(mc.font, part, right ? g.guiWidth() - mc.font.width(part) - 6 : 6, cy, 0xFFBBBBBB, true);
-            cy += 10;
-        }
+        g.pose().popMatrix();
     }
 
     private static List<String[]> layout(String text) {
@@ -161,8 +205,8 @@ public class Halo implements ClientModInitializer {
                 int width = mc.font.width(w);
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
-                double mid = (x + width / 2.0) * PIXEL;
-                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * 12 * PIXEL + pop * 0.15 + (1 - alpha) * 0.3, 0);
+                double px = PIXEL * cfg.size / 100.0, mid = (x + width / 2.0) * px;
+                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * px + pop * 0.15 + (1 - alpha) * 0.3, 0);
                 word(g, mc, p, w, fill, (float) (1 + pop * 0.12), alpha);
                 done += w.length();
                 x += width + mc.font.width(" ");
@@ -170,10 +214,10 @@ public class Halo implements ClientModInitializer {
         }
         String english = cfg.translate ? Translate.get(line.text()) : null;
         if (english != null) {
-            double y = -rows.size() * 12 * PIXEL;
+            double y = -rows.size() * rowPitch() * PIXEL * cfg.size / 100.0;
             for (String[] row : layout(english)) {
                 subtitle(g, mc, a.pos.add(0, y + (1 - alpha) * 0.3, 0), String.join(" ", row), alpha);
-                y -= 9 * PIXEL;
+                y -= 9 * PIXEL * cfg.size / 100.0;
             }
         }
     }
@@ -186,10 +230,10 @@ public class Halo implements ClientModInitializer {
         Vec3 d = p.subtract(eye);
         double z = d.dot(fwd);
         if (z < 1) return; // behind you
-        double sx = g.guiWidth() / 2.0 + d.dot(rgt) / z * focal, sy = g.guiHeight() / 2.0 - d.dot(up) / z * focal;
+        double sx = g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal, sy = g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal;
         float scale = (float) (focal / z * PIXEL) * pop * cfg.size / 100f;
         int width = mc.font.width(w);
-        if (Math.abs(sx - g.guiWidth() / 2.0) > g.guiWidth() / 2.0 + width * scale) return; // off screen
+        if (sx < -width * scale || sx > g.guiWidth() + width * scale) return; // off screen
 
         g.pose().pushMatrix();
         g.pose().translate((float) sx, (float) sy);
@@ -235,7 +279,7 @@ public class Halo implements ClientModInitializer {
         double z = d.dot(fwd);
         if (z < 1) return;
         g.pose().pushMatrix();
-        g.pose().translate((float) (g.guiWidth() / 2.0 + d.dot(rgt) / z * focal), (float) (g.guiHeight() / 2.0 - d.dot(up) / z * focal));
+        g.pose().translate((float) (g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal), (float) (g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal));
         g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * 0.7f);
         g.text(mc.font, text, -mc.font.width(text) / 2, -4, argb(alpha * 0.6f, 0xDDDDDD), true);
         g.pose().popMatrix();
