@@ -32,6 +32,7 @@ final class SettingsScreen extends Screen {
         add(() -> "Follow view: " + onOff(c.follow), () -> c.follow = !c.follow);
         add(() -> "Song card: " + onOff(c.card), () -> c.card = !c.card);
         add(() -> "Cover art: " + onOff(c.cover), () -> c.cover = !c.cover);
+        add(() -> "Cover quality: " + (c.hdCover ? "HD" : "Pixel"), () -> c.hdCover = !c.hdCover);
         add(() -> "Card corner: " + CORNERS[Math.floorMod(c.corner, 4)], () -> { c.corner = Math.floorMod(c.corner + 1, 4); c.cardX = c.cardY = -1; });
         add(() -> "Size: " + c.size + "%", () -> c.size = c.size >= 200 ? 50 : c.size + 25);
         add(() -> "Distance: " + c.distance, () -> c.distance = c.distance >= 15 ? 3 : c.distance + 2);
@@ -43,7 +44,7 @@ final class SettingsScreen extends Screen {
     private static String onOff(boolean b) { return b ? "On" : "Off"; }
 
     private void add(Supplier<String> label, Runnable click) {
-        int x = width / 2 - 155 + (row % 2) * 160, y = Math.max(4, height / 2 - 120) + (row / 2) * 22;
+        int x = width / 2 - 155 + (row % 2) * 160, y = Math.max(4, height / 2 - 130) + (row / 2) * 22;
         row++;
         addRenderableWidget(Button.builder(Component.literal(label.get()), b -> {
             click.run();

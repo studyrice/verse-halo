@@ -8,7 +8,10 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
+import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -48,7 +51,9 @@ public class Halo implements ClientModInitializer {
     private long rescan;
     private static final Map<String, List<String[]>> WRAPS = new HashMap<>();
     private static java.lang.reflect.Method cameraMethod, fovMethod;
-    private int[] artSeen;
+    private int[] artSeen, uploaded;
+    private static final Identifier COVER = Identifier.fromNamespaceAndPath("versehalo", "cover");
+    private static final int BLOCKS = 24; // detail of the pixel style
     private final List<int[]> artRects = new ArrayList<>();
 
     private record Anchor(Vec3 pos, double yaw) {}
@@ -57,7 +62,7 @@ public class Halo implements ClientModInitializer {
         boolean on = true, glow = true, card = true, follow = false;
         boolean translate = true, cover = true, chroma = false, wave = false, bounce = true, tint = false;
         int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
-        boolean hideZoom = true;
+        boolean hideZoom = true, hdCover = true;
         double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
         int size = 100, distance = 7, height = 1, offset = 0, color = 0;
     }
@@ -181,22 +186,40 @@ public class Halo implements ClientModInitializer {
         }
         if (art) {
             g.pose().translate((w - size) / 2f, 0);
-            g.pose().scale((float) size / Spotify.ART);
-            if (s.art() != artSeen) rects(artSeen = s.art());
-            for (int[] r : artRects) g.fill(r[0], r[1], r[2], r[3], r[4]);
+            if (cfg.hdCover) {
+                if (s.art() != uploaded) upload(mc, uploaded = s.art());
+                int n = Spotify.ART;
+                g.pose().scale((float) size / n);
+                g.blit(RenderPipelines.GUI_TEXTURED, COVER, 0, 0, 0f, 0f, n, n, n, n);
+            } else {
+                g.pose().scale((float) size / BLOCKS);
+                if (s.art() != artSeen) rects(artSeen = s.art());
+                for (int[] r : artRects) g.fill(r[0], r[1], r[2], r[3], r[4]);
+            }
         }
         g.pose().popMatrix();
+    }
+
+    private static int block(int[] art, int x, int y, int step) {
+        return art[(y * step + step / 2) * Spotify.ART + x * step + step / 2] & 0xFFE0E0E0 | 0x101010;
+    }
+
+    /** One texture per song, replacing the last one. */
+    private static void upload(Minecraft mc, int[] art) {
+        NativeImage image = new NativeImage(Spotify.ART, Spotify.ART, false);
+        for (int i = 0; i < art.length; i++) image.setPixel(i % Spotify.ART, i / Spotify.ART, art[i]);
+        mc.getTextureManager().register(COVER, new DynamicTexture(() -> "versehalo cover", image));
     }
 
     /** Groups similar neighbouring pixels into {x1, y1, x2, y2, colour}, once per song. */
     private void rects(int[] art) {
         artRects.clear();
-        int n = Spotify.ART;
+        int n = BLOCKS, step = Spotify.ART / BLOCKS;
         Map<String, int[]> open = new HashMap<>();
         for (int y = 0; y < n; y++) {
             for (int x = 0; x < n; ) {
-                int color = art[y * n + x] & 0xFFE0E0E0 | 0x101010, end = x + 1;
-                while (end < n && (art[y * n + end] & 0xFFE0E0E0 | 0x101010) == color) end++;
+                int color = block(art, x, y, step), end = x + 1;
+                while (end < n && block(art, end, y, step) == color) end++;
                 String key = x + "," + end + "," + color;
                 int[] above = open.get(key);
                 if (above != null && above[3] == y) above[3]++;

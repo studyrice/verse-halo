@@ -80,7 +80,19 @@ final class Spotify {
         return s == null || s.isJsonNull() ? List.of() : Lrc.parse(s.getAsString());
     }
 
-    static final int ART = 24;
+    static final int ART = 192;
+
+    private static int average(java.awt.image.BufferedImage img, int x, int y) {
+        int x0 = x * img.getWidth() / ART, x1 = Math.max(x0 + 1, (x + 1) * img.getWidth() / ART);
+        int y0 = y * img.getHeight() / ART, y1 = Math.max(y0 + 1, (y + 1) * img.getHeight() / ART);
+        int r = 0, g = 0, b = 0, n = (x1 - x0) * (y1 - y0);
+        for (int j = y0; j < y1; j++)
+            for (int i = x0; i < x1; i++) {
+                int c = img.getRGB(i, j);
+                r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255;
+            }
+        return 0xFF000000 | r / n << 16 | g / n << 8 | b / n;
+    }
 
     private static int[] cover(String url) {
         try {
@@ -92,7 +104,7 @@ final class Spotify {
                 int[] px = new int[ART * ART];
                 for (int y = 0; y < ART; y++)
                     for (int x = 0; x < ART; x++)
-                        px[y * ART + x] = 0xFF000000 | img.getRGB((2 * x + 1) * img.getWidth() / (2 * ART), (2 * y + 1) * img.getHeight() / (2 * ART));
+                        px[y * ART + x] = average(img, x, y);
                 return px;
             }
         } catch (Exception e) { return null; } // no art: just the title
