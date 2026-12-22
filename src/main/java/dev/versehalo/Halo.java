@@ -1,0 +1,247 @@
+package dev.versehalo;
+
+import com.google.gson.Gson;
+import java.nio.file.*;
+import java.util.*;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
+
+public class Halo implements ClientModInitializer {
+    private static final double PIXEL = 0.045; // blocks per font pixel
+    private static final Gson GSON = new Gson();
+    static Config cfg = new Config();
+    static volatile boolean moved;
+    private static Path cfgFile;
+    private Vec3 eye, fwd, rgt, up;
+    private double focal;
+    private final Map<Long, List<String[]>> layouts = new HashMap<>();
+    private boolean openGui;
+    private final Map<Long, Anchor> anchors = new HashMap<>();
+    private String songId = "";
+
+    private record Anchor(Vec3 pos, double yaw) {}
+
+    static final class Config {
+        boolean on = true, glow = true, card = true, follow = false;
+        boolean translate = true, cover = true, chroma = false, wave = false, bounce = true, tint = false;
+        int position = 0, corner = 0, dim = 35;
+        int size = 100, distance = 7, height = 1, offset = 0, color = 0;
+    }
+
+    static void save() {
+        try { Files.writeString(cfgFile, GSON.toJson(cfg)); }
+        catch (Exception e) { Spotify.status = "Could not save settings"; }
+    }
+
+    @Override
+    public void onInitializeClient() {
+        cfgFile = FabricLoader.getInstance().getConfigDir().resolve("versehalo.json");
+        try { cfg = Objects.requireNonNull(GSON.fromJson(Files.readString(cfgFile), Config.class)); }
+        catch (Exception ignored) {} // first run or bad file: defaults
+        Translate.emailFile = FabricLoader.getInstance().getConfigDir().resolve("versehalo-email.txt");
+        Spotify.start(FabricLoader.getInstance().getConfigDir().resolve("versehalo-spicy.txt"));
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("versehalo", "lyrics"), this::draw);
+        ClientCommandRegistrationCallback.EVENT.register((d, access) -> d.register(ClientCommands.literal("halo")
+            .then(ClientCommands.literal("gui").executes(c -> { openGui = true; return 1; }))
+            .then(ClientCommands.literal("toggle").executes(c -> { cfg.on = !cfg.on; save(); return 1; }))
+            .then(ClientCommands.literal("status").executes(c -> { c.getSource().sendFeedback(Component.literal(Spotify.status)); return 1; }))));
+    }
+
+    private void draw(GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        Spotify.Song s = Spotify.song;
+        // opened here, a frame later, so closing chat does not close it again
+        if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
+        if (!cfg.on || s == null || mc.player == null) return;
+        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); layouts.clear(); }
+
+        if (moved) { moved = false; anchors.clear(); }
+        card(g, mc, s);
+        if (cfg.translate) Translate.song(s.lines()); // each line is only requested once
+
+        // camera basis, once per frame
+        float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+        double yaw = Math.toRadians(mc.player.getViewYRot(pt)), look = yaw, pitch = Math.toRadians(mc.player.getViewXRot(pt));
+        double sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+        Vec3 head = mc.player.getEyePosition(pt);
+        var view = mc.options.getCameraType();
+        if (view.isMirrored()) { yaw += Math.PI; pitch = -pitch; sy = -sy; cy = -cy; sp = -sp; }
+        fwd = new Vec3(-sy * cp, -sp, cy * cp);
+        rgt = new Vec3(-cy, 0, -sy);
+        up = new Vec3(-sy * sp, cp, cy * sp);
+        eye = view.isFirstPerson() ? head : head.subtract(fwd.scale(4));
+        focal = g.guiHeight() / 2.0 / Math.tan(Math.toRadians(mc.options.fov().get()) / 2);
+
+        long t = s.now() + cfg.offset;
+        for (Lrc.Line line : s.lines()) {
+            if (t < line.start()) break; // lines are in time order
+            if (t > line.end() + 2500) continue;
+            float alpha = Math.min(1f, (t - line.start()) / 250f);
+            if (t > line.end()) alpha = 1f - (t - line.end()) / 2500f;
+            Anchor at = cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
+            line(g, mc, at, line, t, alpha);
+        }
+    }
+
+    private Anchor anchor(Vec3 head, double yaw) {
+        // 0 front, 1 behind, 2 left, 3 right, 4 above
+        double turn = yaw + new double[] {0, Math.PI, -Math.PI / 2, Math.PI / 2, 0}[Math.floorMod(cfg.position, 5)];
+        boolean above = Math.floorMod(cfg.position, 5) == 4;
+        double far = above ? 0 : cfg.distance;
+        return new Anchor(head.add(-Math.sin(turn) * far, cfg.height + (above ? 2 : 0), Math.cos(turn) * far), turn);
+    }
+
+    private void card(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s) {
+        boolean right = cfg.corner % 2 == 1, bottom = cfg.corner >= 2;
+        boolean art = cfg.cover && s.art() != null;
+        String[] credit = s.credit().isEmpty() ? new String[0] : s.credit().split("\n");
+        String head = s.title() + " - " + s.artist();
+        int size = art ? 48 : 0, textW = cfg.card ? mc.font.width(head) + 10 : 0;
+        int w = size + textW, h = art ? 48 : cfg.card ? 18 : 0;
+        int x = right ? g.guiWidth() - w - 6 : 6;
+        int y = bottom ? g.guiHeight() - h - 48 : 6;
+        if (cfg.card) {
+            g.fill(x + size, y, x + w, y + 18, 0x90101018);
+            g.text(mc.font, head, x + size + 5, y + 5, 0xFFFFFFFF, true);
+        }
+        if (art) {
+            g.pose().pushMatrix();
+            g.pose().translate(x, y);
+            g.pose().scale(48f / Spotify.ART);
+            for (int i = 0; i < s.art().length; i++) {
+                int px = i % Spotify.ART, py = i / Spotify.ART;
+                g.fill(px, py, px + 1, py + 1, s.art()[i]);
+            }
+            g.pose().popMatrix();
+        }
+        // source credit, required by Spicy Lyrics; stays on even with the song card off
+        int cy = bottom ? y - credit.length * 10 - 2 : y + h + 4;
+        for (String part : credit) {
+            g.text(mc.font, part, right ? g.guiWidth() - mc.font.width(part) - 6 : 6, cy, 0xFFBBBBBB, true);
+            cy += 10;
+        }
+    }
+
+    private static List<String[]> layout(String text) {
+        List<String[]> rows = new ArrayList<>();
+        StringBuilder row = new StringBuilder();
+        for (String w : text.split(" +")) {
+            if (!row.isEmpty() && row.length() + w.length() > 22) { rows.add(row.toString().split(" ")); row.setLength(0); }
+            if (!row.isEmpty()) row.append(' ');
+            row.append(w);
+        }
+        rows.add(row.toString().split(" "));
+        return rows;
+    }
+
+    private void line(GuiGraphicsExtractor g, Minecraft mc, Anchor a, Lrc.Line line, long t, float alpha) {
+        String text = line.text().isEmpty() ? "• • •" : line.text();
+        List<String[]> rows = layouts.computeIfAbsent(line.start(), k -> layout(text));
+
+        // ponytail: LRCLIB only times lines, so words are estimated by length
+        int total = text.replace(" ", "").length(), done = 0;
+        double sung = Math.min(1, (t - line.start()) / Math.max(1.0, (line.end() - line.start()) * 0.9)) * total;
+        if (!line.syls().isEmpty()) { // real word timings
+            sung = 0;
+            for (Lrc.Syl y : line.syls()) sung += y.chars() * Math.clamp((t - y.start()) / (double) Math.max(1, y.end() - y.start()), 0, 1);
+        }
+        Vec3 away = new Vec3(a.pos.x - eye.x, 0, a.pos.z - eye.z);
+        Vec3 right = away.lengthSqr() < 0.25 ? rgt : new Vec3(-away.z, 0, away.x).normalize();
+        for (int r = 0; r < rows.size(); r++) {
+            double x = -mc.font.width(String.join(" ", rows.get(r))) / 2.0;
+            for (String w : rows.get(r)) {
+                int width = mc.font.width(w);
+                double fill = Math.clamp((sung - done) / w.length(), 0, 1);
+                double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
+                double mid = (x + width / 2.0) * PIXEL;
+                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * 12 * PIXEL + pop * 0.15 + (1 - alpha) * 0.3, 0);
+                word(g, mc, p, w, fill, (float) (1 + pop * 0.12), alpha);
+                done += w.length();
+                x += width + mc.font.width(" ");
+            }
+        }
+        String english = cfg.translate ? Translate.get(line.text()) : null;
+        if (english != null) {
+            double y = -rows.size() * 12 * PIXEL;
+            for (String[] row : layout(english)) {
+                subtitle(g, mc, a.pos.add(0, y + (1 - alpha) * 0.3, 0), String.join(" ", row), alpha);
+                y -= 9 * PIXEL;
+            }
+        }
+    }
+
+    static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White"};
+    private static final int[] COLORS = {0xB78CFF, 0x1ED760, 0xFF7AB6, 0x5CC8FF, 0xFFC857, 0xFF4D4D, 0x4DFFF0, 0xFF8A33, 0xFFFFFF};
+
+    /** Projects a world point to the screen and draws a glowing, filling word there. */
+    private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha) {
+        Vec3 d = p.subtract(eye);
+        double z = d.dot(fwd);
+        if (z < 1) return; // behind you
+        double sx = g.guiWidth() / 2.0 + d.dot(rgt) / z * focal, sy = g.guiHeight() / 2.0 - d.dot(up) / z * focal;
+        float scale = (float) (focal / z * PIXEL) * pop * cfg.size / 100f;
+        int width = mc.font.width(w);
+        if (Math.abs(sx - g.guiWidth() / 2.0) > g.guiWidth() / 2.0 + width * scale) return; // off screen
+
+        g.pose().pushMatrix();
+        g.pose().translate((float) sx, (float) sy);
+        g.pose().scale(scale);
+        int x = -width / 2;
+        int cut = (int) Math.round(fill * w.codePointCount(0, w.length()));
+        cut = w.offsetByCodePoints(0, cut);
+        if (!cfg.wave && !cfg.chroma) {
+            if (cut > 0) piece(g, mc, w.substring(0, cut), x, -4, true, alpha, 0);
+            if (cut < w.length()) piece(g, mc, w.substring(cut), x + mc.font.width(w.substring(0, cut)), -4, false, alpha, 0);
+        } else { // letter by letter
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < w.length(); i = w.offsetByCodePoints(i, 1)) {
+                int at = x + mc.font.width(w.substring(0, i));
+                double along = sx + at * scale;
+                int dy = cfg.wave ? (int) Math.round(Math.sin(now / 180.0 + along / 25.0) * 2) : 0;
+                piece(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, i < cut, alpha,
+                    (float) (now % 4000 / 4000.0 + along / 600.0));
+            }
+        }
+        g.pose().popMatrix();
+    }
+
+    private void piece(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, boolean lit, float alpha, float hue) {
+        int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF
+            : COLORS[Math.floorMod(cfg.color, COLORS.length)];
+        if (!lit) {
+            g.text(mc.font, text, x, y, argb(alpha * cfg.dim / 100f, 0xFFFFFF), false);
+            return;
+        }
+        if (cfg.glow) {
+            int glow = argb(alpha * 0.3f, color);
+            g.text(mc.font, text, x - 1, y, glow, false);
+            g.text(mc.font, text, x + 1, y, glow, false);
+            g.text(mc.font, text, x, y - 1, glow, false);
+            g.text(mc.font, text, x, y + 1, glow, false);
+        }
+        g.text(mc.font, text, x, y, argb(alpha, cfg.tint || cfg.chroma ? color : 0xFFFFFF), false);
+    }
+
+    private void subtitle(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String text, float alpha) {
+        Vec3 d = p.subtract(eye);
+        double z = d.dot(fwd);
+        if (z < 1) return;
+        g.pose().pushMatrix();
+        g.pose().translate((float) (g.guiWidth() / 2.0 + d.dot(rgt) / z * focal), (float) (g.guiHeight() / 2.0 - d.dot(up) / z * focal));
+        g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * 0.7f);
+        g.text(mc.font, text, -mc.font.width(text) / 2, -4, argb(alpha * 0.6f, 0xDDDDDD), true);
+        g.pose().popMatrix();
+    }
+
+    private static int argb(float a, int rgb) {
+        return Math.max(4, (int) (Math.clamp(a, 0f, 1f) * 255)) << 24 | rgb;
+    }
+}

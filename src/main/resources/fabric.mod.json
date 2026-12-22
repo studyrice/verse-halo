@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "versehalo",
+  "version": "${version}",
+  "name": "Verse Halo",
+  "description": "Animated synced Spotify lyrics floating around you.",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.versehalo.Halo"] },
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "${minecraft}", "java": ">=25", "fabric-api": "*" }
+}
