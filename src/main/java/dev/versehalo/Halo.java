@@ -28,10 +28,13 @@ public class Halo implements ClientModInitializer {
     /** The field of view actually being drawn, so zoom is followed. Falls back to the option. */
     private static double fov(Minecraft mc) {
         try {
-            Object camera = mc.gameRenderer.getClass().getMethod("mainCamera").invoke(mc.gameRenderer);
-            var method = camera.getClass().getDeclaredMethod("getFov");
-            method.setAccessible(true);
-            return ((Number) method.invoke(camera)).doubleValue();
+            if (cameraMethod == null) cameraMethod = mc.gameRenderer.getClass().getMethod("mainCamera");
+            Object camera = cameraMethod.invoke(mc.gameRenderer);
+            if (fovMethod == null) {
+                fovMethod = camera.getClass().getDeclaredMethod("getFov");
+                fovMethod.setAccessible(true);
+            }
+            return ((Number) fovMethod.invoke(camera)).doubleValue();
         } catch (ReflectiveOperationException e) { return mc.options.fov().get(); }
     }
     private static Path cfgFile;
@@ -41,6 +44,12 @@ public class Halo implements ClientModInitializer {
     private boolean openGui;
     private final Map<Long, Anchor> anchors = new HashMap<>();
     private String songId = "";
+    private List<Lrc.Line> scanned;
+    private long rescan;
+    private static final Map<String, List<String[]>> WRAPS = new HashMap<>();
+    private static java.lang.reflect.Method cameraMethod, fovMethod;
+    private int[] artSeen;
+    private final List<int[]> artRects = new ArrayList<>();
 
     private record Anchor(Vec3 pos, double yaw) {}
 
@@ -85,7 +94,11 @@ public class Halo implements ClientModInitializer {
         if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
         double fov = fov(mc);
         if (cfg.hideZoom && fov < mc.options.fov().get() * 0.7) return;
-        if (cfg.translate) Translate.song(s.lines()); // each line is only requested once
+        if (cfg.translate && (s.lines() != scanned || System.currentTimeMillis() > rescan)) {
+            scanned = s.lines(); // scanning the whole song is too slow to do every frame
+            rescan = System.currentTimeMillis() + 5000;
+            Translate.song(scanned);
+        }
 
         // camera basis, once per frame
         float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
@@ -169,15 +182,40 @@ public class Halo implements ClientModInitializer {
         if (art) {
             g.pose().translate((w - size) / 2f, 0);
             g.pose().scale((float) size / Spotify.ART);
-            for (int i = 0; i < s.art().length; i++) {
-                int px = i % Spotify.ART, py = i / Spotify.ART;
-                g.fill(px, py, px + 1, py + 1, s.art()[i]);
-            }
+            if (s.art() != artSeen) rects(artSeen = s.art());
+            for (int[] r : artRects) g.fill(r[0], r[1], r[2], r[3], r[4]);
         }
         g.pose().popMatrix();
     }
 
+    /** Groups similar neighbouring pixels into {x1, y1, x2, y2, colour}, once per song. */
+    private void rects(int[] art) {
+        artRects.clear();
+        int n = Spotify.ART;
+        Map<String, int[]> open = new HashMap<>();
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; ) {
+                int color = art[y * n + x] & 0xFFE0E0E0 | 0x101010, end = x + 1;
+                while (end < n && (art[y * n + end] & 0xFFE0E0E0 | 0x101010) == color) end++;
+                String key = x + "," + end + "," + color;
+                int[] above = open.get(key);
+                if (above != null && above[3] == y) above[3]++;
+                else {
+                    int[] r = {x, y, end, y + 1, color};
+                    artRects.add(r);
+                    open.put(key, r);
+                }
+                x = end;
+            }
+        }
+    }
+
     private static List<String[]> layout(String text) {
+        if (WRAPS.size() > 500) WRAPS.clear();
+        return WRAPS.computeIfAbsent(text, Halo::wrap);
+    }
+
+    private static List<String[]> wrap(String text) {
         List<String[]> rows = new ArrayList<>();
         StringBuilder row = new StringBuilder();
         for (String w : text.split(" +")) {
@@ -271,8 +309,6 @@ public class Halo implements ClientModInitializer {
             int glow = argb(alpha * 0.3f, color);
             g.text(mc.font, text, x - 1, y, glow, false);
             g.text(mc.font, text, x + 1, y, glow, false);
-            g.text(mc.font, text, x, y - 1, glow, false);
-            g.text(mc.font, text, x, y + 1, glow, false);
         }
         g.text(mc.font, text, x, y, argb(alpha, cfg.tint || cfg.chroma ? color : 0xFFFFFF), false);
     }

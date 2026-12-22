@@ -80,7 +80,7 @@ final class Spotify {
         return s == null || s.isJsonNull() ? List.of() : Lrc.parse(s.getAsString());
     }
 
-    static final int ART = 32;
+    static final int ART = 24;
 
     private static int[] cover(String url) {
         try {
