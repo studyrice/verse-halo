@@ -136,9 +136,10 @@ public class Halo implements ClientModInitializer {
     private void card(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s) {
         boolean art = cfg.cover && s.art() != null;
         String[] credit = s.credit().isEmpty() ? new String[0] : s.credit().split("\n");
-        String title = s.title() + " - " + s.artist();
-        int size = art ? 48 : 0;
-        int w = size + (cfg.card ? mc.font.width(title) + 10 : 0), h = art ? 48 : cfg.card ? 18 : 0;
+        int size = art ? 64 : 0;
+        int textW = cfg.card ? Math.max(mc.font.width(s.title()), mc.font.width(s.artist())) + 10 : 0;
+        int textY = art ? size + 2 : 0;
+        int w = Math.max(size, textW), h = cfg.card ? textY + 24 : size;
         float scale = cfg.cardScale / 100f;
         boxW = (int) (w * scale);
         boxH = (int) (h * scale);
@@ -154,9 +155,10 @@ public class Halo implements ClientModInitializer {
         g.pose().pushMatrix();
         g.pose().translate(boxX, boxY);
         g.pose().scale(scale);
-        if (cfg.card) {
-            g.fill(size, 0, w, 18, 0x90101018);
-            g.text(mc.font, title, size + 5, 5, 0xFFFFFFFF, true);
+        if (cfg.card) { // title and artist, centred under the cover
+            g.fill((w - textW) / 2, textY, (w + textW) / 2, textY + 24, 0x90101018);
+            g.text(mc.font, s.title(), (w - mc.font.width(s.title())) / 2, textY + 3, 0xFFFFFFFF, true);
+            g.text(mc.font, s.artist(), (w - mc.font.width(s.artist())) / 2, textY + 13, 0xFFBBBBBB, true);
         }
         // source credit, required by Spicy Lyrics; stays on even with the song card off
         int y = bottom ? -credit.length * 10 - 2 : h + 4;
@@ -165,7 +167,8 @@ public class Halo implements ClientModInitializer {
             y += 10;
         }
         if (art) {
-            g.pose().scale(48f / Spotify.ART);
+            g.pose().translate((w - size) / 2f, 0);
+            g.pose().scale((float) size / Spotify.ART);
             for (int i = 0; i < s.art().length; i++) {
                 int px = i % Spotify.ART, py = i / Spotify.ART;
                 g.fill(px, py, px + 1, py + 1, s.art()[i]);
