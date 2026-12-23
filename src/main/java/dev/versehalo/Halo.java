@@ -62,7 +62,11 @@ public class Halo implements ClientModInitializer {
         boolean on = true, glow = true, card = true, follow = false;
         boolean translate = true, cover = true, chroma = false, wave = false, bounce = true, tint = false;
         int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
-        boolean hideZoom = true, hdCover = true;
+        boolean hideZoom = true, hdCover = true, shadow = true;
+        boolean outline = true;
+        int shade = 0;
+        int red = 255, green = 110, blue = 200; // 0 off, 1 light, 2 dark
+        int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
         double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
         int size = 100, distance = 7, height = 1, offset = 0, color = 0;
     }
@@ -265,6 +269,8 @@ public class Halo implements ClientModInitializer {
         Vec3 right = away.lengthSqr() < 0.25 ? rgt : new Vec3(-away.z, 0, away.x).normalize();
         for (int r = 0; r < rows.size(); r++) {
             double x = -mc.font.width(String.join(" ", rows.get(r))) / 2.0;
+            backdrop(g, mc, a.pos.add(0, -r * rowPitch() * PIXEL * cfg.size / 100.0 + (1 - alpha) * 0.3, 0),
+                (int) -x * 2, 6, 1f, alpha);
             for (String w : rows.get(r)) {
                 int width = mc.font.width(w);
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
@@ -286,7 +292,7 @@ public class Halo implements ClientModInitializer {
         }
     }
 
-    static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White"};
+    static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White", "Custom"};
     private static final int[] COLORS = {0xB78CFF, 0x1ED760, 0xFF7AB6, 0x5CC8FF, 0xFFC857, 0xFF4D4D, 0x4DFFF0, 0xFF8A33, 0xFFFFFF};
 
     /** Projects a world point to the screen and draws a glowing, filling word there. */
@@ -321,19 +327,50 @@ public class Halo implements ClientModInitializer {
         g.pose().popMatrix();
     }
 
+    /** The chosen colour; the entry after the presets is the custom one. */
+    static int color() {
+        int i = Math.floorMod(cfg.color, COLOR_NAMES.length);
+        return i < COLORS.length ? COLORS[i] : cfg.red << 16 | cfg.green << 8 | cfg.blue;
+    }
+
     private void piece(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, boolean lit, float alpha, float hue) {
         int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF
-            : COLORS[Math.floorMod(cfg.color, COLORS.length)];
+            : color();
+        int edge = argb(alpha * (lit ? 0.6f : 0.4f), 0x000000);
         if (!lit) {
-            g.text(mc.font, text, x, y, argb(alpha * cfg.dim / 100f, 0xFFFFFF), false);
+            if (cfg.outline) ring(g, mc, text, x, y, 1, edge);
+            g.text(mc.font, text, x, y, argb(alpha * cfg.dim / 100f, 0xFFFFFF), cfg.shadow);
             return;
         }
-        if (cfg.glow) {
-            int glow = argb(alpha * 0.3f, color);
-            g.text(mc.font, text, x - 1, y, glow, false);
-            g.text(mc.font, text, x + 1, y, glow, false);
-        }
-        g.text(mc.font, text, x, y, argb(alpha, cfg.tint || cfg.chroma ? color : 0xFFFFFF), false);
+        int level = Math.floorMod(cfg.glowLevel, 4);
+        // faint halo around crisp, lighter letters, so the letter shapes stay readable
+        if (level >= 2) ring(g, mc, text, x, y, 2, argb(alpha * (level == 2 ? 0.08f : 0.13f), color));
+        if (level > 0) ring(g, mc, text, x, y, 1, argb(alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f), color));
+        if (cfg.outline) ring(g, mc, text, x, y, 1, edge);
+        int pale = (color >> 1 & 0x7F7F7F) + 0x7F7F7F; // halfway to white
+        g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
+    }
+
+    private static void ring(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, int r, int color) {
+        g.text(mc.font, text, x - r, y, color, false);
+        g.text(mc.font, text, x + r, y, color, false);
+        g.text(mc.font, text, x, y - r, color, false);
+        g.text(mc.font, text, x, y + r, color, false);
+    }
+
+    /** A dark strip behind a row, so it reads against bright sky and blocks. */
+    private void backdrop(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, int width, int halfHeight, float shrink, float alpha) {
+        if (cfg.shade <= 0) return;
+        Vec3 d = p.subtract(eye);
+        double z = d.dot(fwd);
+        if (z < 1) return;
+        g.pose().pushMatrix();
+        g.pose().translate((float) (g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal),
+            (float) (g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal));
+        g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * shrink);
+        g.fill(-width / 2 - 5, -halfHeight, width / 2 + 5, halfHeight,
+            argb(alpha * (cfg.shade == 1 ? 0.35f : 0.65f), 0x000000));
+        g.pose().popMatrix();
     }
 
     private void subtitle(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String text, float alpha) {
@@ -343,6 +380,8 @@ public class Halo implements ClientModInitializer {
         g.pose().pushMatrix();
         g.pose().translate((float) (g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal), (float) (g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal));
         g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * 0.7f);
+        int half = mc.font.width(text) / 2;
+        if (cfg.shade > 0) g.fill(-half - 4, -6, half + 4, 6, argb(alpha * (cfg.shade == 1 ? 0.35f : 0.65f), 0x000000));
         g.text(mc.font, text, -mc.font.width(text) / 2, -4, argb(alpha * 0.6f, 0xDDDDDD), true);
         g.pose().popMatrix();
     }
