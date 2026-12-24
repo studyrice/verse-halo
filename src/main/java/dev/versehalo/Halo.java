@@ -42,8 +42,7 @@ public class Halo implements ClientModInitializer {
     }
     private static Path cfgFile;
     private Vec3 eye, fwd, rgt, up;
-    private double focal;
-    private final Map<Long, List<String[]>> layouts = new HashMap<>();
+    private double focal, unit;
     private boolean openGui;
     private final Map<Long, Anchor> anchors = new HashMap<>();
     private String songId = "";
@@ -59,14 +58,14 @@ public class Halo implements ClientModInitializer {
     private record Anchor(Vec3 pos, double yaw) {}
 
     static final class Config {
-        boolean on = true, glow = true, card = true, follow = false;
+        boolean on = true, card = true, follow = false;
         boolean translate = true, cover = true, chroma = false, wave = false, bounce = true, tint = false;
         int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
-        int shade = 0;
+        int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean scatter = true;
-        int red = 255, green = 110, blue = 200; // 0 off, 1 light, 2 dark
+        int red = 255, green = 110, blue = 200;
         int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
         double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
         int size = 100, distance = 7, height = 1, offset = 0, color = 0;
@@ -97,7 +96,7 @@ public class Halo implements ClientModInitializer {
         // opened here, a frame later, so closing chat does not close it again
         if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
         if (!cfg.on || s == null || mc.player == null) return;
-        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); layouts.clear(); }
+        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); }
 
         if (moved) { moved = false; anchors.clear(); }
         card(g, mc, s);
@@ -123,6 +122,7 @@ public class Halo implements ClientModInitializer {
         eye = view.isFirstPerson() ? head : head.subtract(fwd.scale(4));
         focal = g.guiHeight() / 2.0 / Math.tan(Math.toRadians(fov) / 2);
 
+        unit = PIXEL * cfg.size / 100.0;
         long t = s.now() + cfg.offset;
         List<Lrc.Line> showing = new ArrayList<>();
         for (Lrc.Line line : s.lines()) {
@@ -138,7 +138,7 @@ public class Halo implements ClientModInitializer {
             Anchor at = scattered ? scattered(head, look, line)
                 : cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
             if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
-            line(g, mc, new Anchor(at.pos.add(0, lift * PIXEL * cfg.size / 100.0, 0), at.yaw), line, t, alpha);
+            line(g, mc, new Anchor(at.pos.add(0, lift * unit, 0), at.yaw), line, t, alpha);
         }
     }
 
@@ -268,7 +268,7 @@ public class Halo implements ClientModInitializer {
 
     private void line(GuiGraphicsExtractor g, Minecraft mc, Anchor a, Lrc.Line line, long t, float alpha) {
         String text = line.text().isEmpty() ? "• • •" : line.text();
-        List<String[]> rows = layouts.computeIfAbsent(line.start(), k -> layout(text));
+        List<String[]> rows = layout(text); // cached
 
         // ponytail: LRCLIB only times lines, so words are estimated by length
         int total = text.replace(" ", "").length(), done = 0;
@@ -281,14 +281,13 @@ public class Halo implements ClientModInitializer {
         Vec3 right = away.lengthSqr() < 0.25 ? rgt : new Vec3(-away.z, 0, away.x).normalize();
         for (int r = 0; r < rows.size(); r++) {
             double x = -mc.font.width(String.join(" ", rows.get(r))) / 2.0;
-            backdrop(g, mc, a.pos.add(0, -r * rowPitch() * PIXEL * cfg.size / 100.0 + (1 - alpha) * 0.3, 0),
-                (int) -x * 2, 6, 1f, alpha);
+            backdrop(g, a.pos.add(0, -r * rowPitch() * unit + (1 - alpha) * 0.3, 0), (int) (-x * 2), alpha);
             for (String w : rows.get(r)) {
                 int width = mc.font.width(w);
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
-                double px = PIXEL * cfg.size / 100.0, mid = (x + width / 2.0) * px;
-                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * px + pop * 0.15 + (1 - alpha) * 0.3, 0);
+                double mid = (x + width / 2.0) * unit;
+                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * unit + pop * 0.15 + (1 - alpha) * 0.3, 0);
                 word(g, mc, p, w, fill, (float) (1 + pop * 0.12), alpha);
                 done += w.length();
                 x += width + mc.font.width(" ");
@@ -296,10 +295,10 @@ public class Halo implements ClientModInitializer {
         }
         String english = cfg.translate ? Translate.get(line.text()) : null;
         if (english != null) {
-            double y = -rows.size() * rowPitch() * PIXEL * cfg.size / 100.0;
+            double y = -rows.size() * rowPitch() * unit;
             for (String[] row : layout(english)) {
                 subtitle(g, mc, a.pos.add(0, y + (1 - alpha) * 0.3, 0), String.join(" ", row), alpha);
-                y -= 9 * PIXEL * cfg.size / 100.0;
+                y -= 9 * unit;
             }
         }
     }
@@ -309,17 +308,9 @@ public class Halo implements ClientModInitializer {
 
     /** Projects a world point to the screen and draws a glowing, filling word there. */
     private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha) {
-        Vec3 d = p.subtract(eye);
-        double z = d.dot(fwd);
-        if (z < 1) return; // behind you
-        double sx = g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal, sy = g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal;
-        float scale = (float) (focal / z * PIXEL) * pop * cfg.size / 100f;
         int width = mc.font.width(w);
-        if (sx < -width * scale || sx > g.guiWidth() + width * scale) return; // off screen
-
-        g.pose().pushMatrix();
-        g.pose().translate((float) sx, (float) sy);
-        g.pose().scale(scale);
+        Spot spot = push(g, p, pop, width);
+        if (spot == null) return;
         int x = -width / 2;
         int cut = (int) Math.round(fill * w.codePointCount(0, w.length()));
         cut = w.offsetByCodePoints(0, cut);
@@ -330,7 +321,7 @@ public class Halo implements ClientModInitializer {
             long now = System.currentTimeMillis();
             for (int i = 0; i < w.length(); i = w.offsetByCodePoints(i, 1)) {
                 int at = x + mc.font.width(w.substring(0, i));
-                double along = sx + at * scale;
+                double along = spot.x + at * spot.scale;
                 int dy = cfg.wave ? (int) Math.round(Math.sin(now / 180.0 + along / 25.0) * 2) : 0;
                 piece(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, i < cut, alpha,
                     (float) (now % 4000 / 4000.0 + along / 600.0));
@@ -346,8 +337,7 @@ public class Halo implements ClientModInitializer {
     }
 
     private void piece(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, boolean lit, float alpha, float hue) {
-        int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF
-            : color();
+        int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF : color();
         int edge = argb(alpha * (lit ? 0.6f : 0.4f), 0x000000);
         if (!lit) {
             if (cfg.outline) ring(g, mc, text, x, y, 1, edge);
@@ -370,31 +360,39 @@ public class Halo implements ClientModInitializer {
         g.text(mc.font, text, x, y + r, color, false);
     }
 
-    /** A dark strip behind a row, so it reads against bright sky and blocks. */
-    private void backdrop(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, int width, int halfHeight, float shrink, float alpha) {
-        if (cfg.shade <= 0) return;
+    private record Spot(double x, float scale) {}
+
+    /** Moves the pose to where a world point appears. Returns null, pushing nothing, if it can't be seen. */
+    private Spot push(GuiGraphicsExtractor g, Vec3 p, float grow, int width) {
         Vec3 d = p.subtract(eye);
         double z = d.dot(fwd);
-        if (z < 1) return;
+        if (z < 1) return null; // behind you
+        double x = g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal;
+        double y = g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal;
+        float scale = (float) (focal / z * unit) * grow;
+        if (x < -width * scale || x > g.guiWidth() + width * scale) return null; // off screen
         g.pose().pushMatrix();
-        g.pose().translate((float) (g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal),
-            (float) (g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal));
-        g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * shrink);
-        g.fill(-width / 2 - 5, -halfHeight, width / 2 + 5, halfHeight,
-            argb(alpha * (cfg.shade == 1 ? 0.35f : 0.65f), 0x000000));
+        g.pose().translate((float) x, (float) y);
+        g.pose().scale(scale);
+        return new Spot(x, scale);
+    }
+
+    /** A dark strip behind a row, if the backdrop is on. */
+    private void strip(GuiGraphicsExtractor g, int width, float alpha) {
+        if (cfg.shade > 0) g.fill(-width / 2 - 5, -6, width / 2 + 5, 6, argb(alpha * (cfg.shade == 1 ? 0.35f : 0.65f), 0));
+    }
+
+    private void backdrop(GuiGraphicsExtractor g, Vec3 p, int width, float alpha) {
+        if (cfg.shade <= 0 || push(g, p, 1, width) == null) return;
+        strip(g, width, alpha);
         g.pose().popMatrix();
     }
 
     private void subtitle(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String text, float alpha) {
-        Vec3 d = p.subtract(eye);
-        double z = d.dot(fwd);
-        if (z < 1) return;
-        g.pose().pushMatrix();
-        g.pose().translate((float) (g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal), (float) (g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal));
-        g.pose().scale((float) (focal / z * PIXEL) * cfg.size / 100f * 0.7f);
-        int half = mc.font.width(text) / 2;
-        if (cfg.shade > 0) g.fill(-half - 4, -6, half + 4, 6, argb(alpha * (cfg.shade == 1 ? 0.35f : 0.65f), 0x000000));
-        g.text(mc.font, text, -mc.font.width(text) / 2, -4, argb(alpha * 0.6f, 0xDDDDDD), true);
+        int width = mc.font.width(text);
+        if (push(g, p, 0.7f, width) == null) return;
+        strip(g, width, alpha);
+        g.text(mc.font, text, -width / 2, -4, argb(alpha * 0.6f, 0xDDDDDD), true);
         g.pose().popMatrix();
     }
 
