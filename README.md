@@ -3,12 +3,13 @@
 <img src="src/main/resources/assets/versehalo/icon.png" width="128" alt="Verse Halo icon">
 
 A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
-Current version: 1.19.1.
+Current version: 1.20.0.
 
 ## Features
 - Lyrics that face you, from LRCLIB or Spicy Lyrics, with word highlighting and emphasis on held words
 - English translation under Korean, Japanese and Chinese lines
-- Song card with cover art, title and artist
+- Song card with cover art, title, artist and a time bar, laid out horizontally or vertically
+- Song card colors for text, time bar and background, with adjustable or no background box
 - Colors (including custom), chroma, glow, outline, shadow, backdrop, wavy and bounce
 - Follow view with random spots, adjustable position, size and spacing, and drag to move
 
@@ -28,6 +29,7 @@ No Spotify login, developer app or Premium needed.
 
 ## Use
 - `/halo gui` opens settings
+- Song card options are in the **Song card** tab (scroll for more). "Custom" uses the Red, Green and Blue sliders in **Color**
 - `/halo toggle` turns lyrics on or off
 - `/halo status` shows what is wrong if nothing appears
 

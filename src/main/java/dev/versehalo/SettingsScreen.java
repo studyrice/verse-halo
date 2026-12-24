@@ -13,8 +13,9 @@ import net.minecraft.network.chat.Component;
 final class SettingsScreen extends Screen {
     private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Spicy Lyrics"};
     private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
-        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22;
+        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
     private static int tab;
+    private int scroll;
     private String note = "";
     private Row dragging;
 
@@ -78,6 +79,13 @@ final class SettingsScreen extends Screen {
                 button("Reset lyric position", () -> "Reset", () -> { c.shiftX = c.shiftY = 0; c.height = 1; }));
             case 4 -> List.of(
                 toggle("Song card", () -> c.card, () -> c.card = !c.card),
+                toggle("Horizontal layout", () -> c.wide, () -> c.wide = !c.wide),
+                toggle("Time bar", () -> c.timeBar, () -> c.timeBar = !c.timeBar),
+                cycle("Text color", Halo.COLOR_NAMES, () -> c.cardText, v -> c.cardText = v),
+                cycle("Time bar color", Halo.COLOR_NAMES, () -> c.barColor, v -> c.barColor = v),
+                toggle("Background box", () -> c.cardBack, () -> c.cardBack = !c.cardBack),
+                cycle("Background color", Halo.BACK_NAMES, () -> c.backColor, v -> c.backColor = v),
+                slider("Background opacity %", 5, 100, 5, () -> c.backAlpha, v -> c.backAlpha = v),
                 toggle("Cover art", () -> c.cover, () -> c.cover = !c.cover),
                 toggle("HD cover", () -> c.hdCover, () -> c.hdCover = !c.hdCover),
                 cycle("Corner", new String[] {"Top left", "Top right", "Bottom left", "Bottom right"}, () -> c.corner,
@@ -88,6 +96,18 @@ final class SettingsScreen extends Screen {
                 button("Copy your key, then", () -> "Import", this::importKey),
                 button("Delete the saved key", () -> "Remove", this::removeKey));
         };
+    }
+
+    /** The rows on screen; long tabs scroll with the mouse wheel. */
+    private List<Row> visible() {
+        List<Row> all = rows();
+        return all.subList(scroll, Math.min(all.size(), scroll + SHOWN));
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (dragging == null) scroll = Math.clamp(scroll - (int) Math.signum(vertical), 0, Math.max(0, rows().size() - SHOWN));
+        return true;
     }
 
     /** Reads the key from the clipboard, so it never goes through chat or the game log. */
@@ -155,8 +175,9 @@ final class SettingsScreen extends Screen {
         }
         label(g, TABS[tab], cx + 2, y + 12, TEXT);
         label(g, "x", x + W - 16, y + 11, MUTED);
+        if (rows().size() > SHOWN) label(g, "scroll for more", x + W - 110, y + 12, MUTED);
 
-        List<Row> rows = rows();
+        List<Row> rows = visible();
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
             int ry = y + 30 + i * ROW_H, end = cx + cw - 8;
@@ -200,8 +221,8 @@ final class SettingsScreen extends Screen {
         int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
         if (in(e.x(), e.y(), x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)
-            if (in(e.x(), e.y(), x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; note = ""; return true; }
-        List<Row> rows = rows();
+            if (in(e.x(), e.y(), x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; scroll = 0; note = ""; return true; }
+        List<Row> rows = visible();
         for (int i = 0; i < rows.size(); i++) {
             if (!in(e.x(), e.y(), cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
             Row row = rows.get(i);

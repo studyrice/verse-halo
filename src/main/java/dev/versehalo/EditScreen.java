@@ -29,7 +29,7 @@ final class EditScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         if (super.mouseClicked(e, doubleClick)) return true;
         onCard = Halo.overCard(e.x(), e.y());
-        if (onCard && Halo.cfg.cardX < 0) {
+        if (onCard) { // start from where it is drawn, which may differ from the saved spot
             Halo.cfg.cardX = (double) Halo.boxX / width;
             Halo.cfg.cardY = (double) Halo.boxY / height;
         }

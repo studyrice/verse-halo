@@ -66,6 +66,8 @@ public class Halo implements ClientModInitializer {
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
+        boolean wide = true, timeBar = true, cardBack = true;
+        int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
         boolean scatter = true;
         int emphasis = 1; // 0 off, 1 normal, 2 strong
         int red = 255, green = 110, blue = 200;
@@ -182,9 +184,16 @@ public class Halo implements ClientModInitializer {
         boolean art = cfg.cover && s.art() != null;
         String[] credit = s.credit().isEmpty() ? new String[0] : s.credit().split("\n");
         int size = art ? 64 : 0;
-        int textW = cfg.card ? Math.max(mc.font.width(s.title()), mc.font.width(s.artist())) + 10 : 0;
-        int textY = art ? size + 2 : 0;
-        int w = Math.max(size, textW), h = cfg.card ? textY + 24 : size;
+        boolean bar = cfg.card && cfg.timeBar && s.duration() > 0;
+        boolean wide = cfg.card && cfg.wide; // cover on the left, everything else beside it
+        int block = !cfg.card ? 0 : bar ? 42 : 24; // height of title, artist and time bar
+        int textW = cfg.card ? Math.max(Math.max(mc.font.width(s.title()), mc.font.width(s.artist())) + 10,
+            bar ? wide ? 150 : 100 : 0) : 0;
+        int gap = wide && art ? 6 : 0;
+        int textX = wide ? size + gap : (Math.max(size, textW) - textW) / 2;
+        int textY = wide ? (Math.max(size, block) - block) / 2 : art ? size + 2 : 0;
+        int w = wide ? size + gap + textW : Math.max(size, textW);
+        int h = wide ? Math.max(size, block) : cfg.card ? textY + block : size;
         float scale = cfg.cardScale / 100f;
         boxW = (int) (w * scale);
         boxH = (int) (h * scale);
@@ -195,24 +204,35 @@ public class Halo implements ClientModInitializer {
             boxX = cfg.corner % 2 == 1 ? g.guiWidth() - boxW - 6 : 6;
             boxY = cfg.corner >= 2 ? g.guiHeight() - boxH - 48 : 6;
         }
+        // a wider card must not hang off the screen where a narrower one was dragged
+        boxX = Math.clamp(boxX, 0, Math.max(0, g.guiWidth() - boxW - 4));
+        boxY = Math.clamp(boxY, 0, Math.max(0, g.guiHeight() - boxH - 4));
         boolean right = boxX + boxW / 2 > g.guiWidth() / 2, bottom = boxY > g.guiHeight() / 2;
 
         g.pose().pushMatrix();
         g.pose().translate(boxX, boxY);
         g.pose().scale(scale);
-        if (cfg.card) { // title and artist, centred under the cover
-            g.fill((w - textW) / 2, textY, (w + textW) / 2, textY + 24, 0x90101018);
-            g.text(mc.font, s.title(), (w - mc.font.width(s.title())) / 2, textY + 3, 0xFFFFFFFF, true);
-            g.text(mc.font, s.artist(), (w - mc.font.width(s.artist())) / 2, textY + 13, 0xFFBBBBBB, true);
+        if (cfg.card) {
+            if (cfg.cardBack) {
+                int back = cfg.backAlpha * 255 / 100 << 24 | backColor();
+                if (wide) g.fill(-4, -4, w + 4, h + 4, back);
+                else g.fill(textX, textY, textX + textW, textY + block, back);
+            }
+            int text = palette(cfg.cardText);
+            int titleX = wide ? textX + 5 : (w - mc.font.width(s.title())) / 2;
+            int artistX = wide ? textX + 5 : (w - mc.font.width(s.artist())) / 2;
+            g.text(mc.font, s.title(), titleX, textY + 3, 0xFF000000 | text, true);
+            g.text(mc.font, s.artist(), artistX, textY + 13, 0xBB000000 | text, true);
+            if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text);
         }
         // source credit, required by Spicy Lyrics; stays on even with the song card off
-        int y = bottom ? -credit.length * 10 - 2 : h + 4;
+        int y = bottom ? -credit.length * 10 - 4 : h + 6;
         for (String part : credit) {
             g.text(mc.font, part, right ? w - mc.font.width(part) : 0, y, 0xFFBBBBBB, true);
             y += 10;
         }
         if (art) {
-            g.pose().translate((w - size) / 2f, 0);
+            g.pose().translate(wide ? 0 : (w - size) / 2f, wide ? (h - size) / 2f : 0);
             if (cfg.hdCover) {
                 if (s.art() != uploaded) upload(mc, uploaded = s.art());
                 int n = Spotify.ART;
@@ -225,6 +245,22 @@ public class Halo implements ClientModInitializer {
             }
         }
         g.pose().popMatrix();
+    }
+
+    private static void timeBar(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s, int x, int y, int w, int text) {
+        long now = Math.clamp(s.now(), 0, s.duration());
+        int done = (int) (w * now / s.duration()), color = 0xFF000000 | palette(cfg.barColor);
+        g.fill(x, y, x + w, y + 3, 0x60FFFFFF);
+        g.fill(x, y, x + done, y + 3, color);
+        g.fill(x + done - 1, y - 1, x + done + 2, y + 4, color); // handle
+        String total = clock(s.duration());
+        g.text(mc.font, clock(now), x, y + 6, 0xBB000000 | text, true);
+        g.text(mc.font, total, x + w - mc.font.width(total), y + 6, 0xBB000000 | text, true);
+    }
+
+    private static String clock(long ms) {
+        long seconds = ms / 1000 % 60;
+        return ms / 60000 + (seconds < 10 ? ":0" : ":") + seconds;
     }
 
     private static int block(int[] art, int x, int y, int step) {
@@ -348,6 +384,14 @@ public class Halo implements ClientModInitializer {
     static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White", "Custom"};
     private static final int[] COLORS = {0xB78CFF, 0x1ED760, 0xFF7AB6, 0x5CC8FF, 0xFFC857, 0xFF4D4D, 0x4DFFF0, 0xFF8A33, 0xFFFFFF};
 
+    static final String[] BACK_NAMES = java.util.stream.Stream.concat(
+        java.util.stream.Stream.of("Black"), Arrays.stream(COLOR_NAMES)).toArray(String[]::new);
+
+    static int backColor() {
+        int i = Math.floorMod(cfg.backColor, BACK_NAMES.length);
+        return i == 0 ? 0x101018 : palette(i - 1);
+    }
+
     /** Projects a world point to the screen and draws a glowing, filling word there. */
     private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha, float boost) {
         int width = mc.font.width(w);
@@ -377,8 +421,10 @@ public class Halo implements ClientModInitializer {
     }
 
     /** The chosen colour; the entry after the presets is the custom one. */
-    static int color() {
-        int i = Math.floorMod(cfg.color, COLOR_NAMES.length);
+    static int color() { return palette(cfg.color); }
+
+    static int palette(int index) {
+        int i = Math.floorMod(index, COLOR_NAMES.length);
         return i < COLORS.length ? COLORS[i] : cfg.red << 16 | cfg.green << 8 | cfg.blue;
     }
 

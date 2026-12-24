@@ -9,7 +9,7 @@ import java.util.*;
 
 /** Reads the current song from a media player on this PC on Linux, Windows or macOS. */
 final class Spotify {
-    record Song(String id, String title, String artist, long progress, long at, boolean playing, List<Lrc.Line> lines, String credit, int[] art) {
+    record Song(String id, String title, String artist, long progress, long duration, long at, boolean playing, List<Lrc.Line> lines, String credit, int[] art) {
         long now() { return progress + (playing ? System.currentTimeMillis() - at : 0); }
     }
     static volatile Song song;
@@ -72,7 +72,7 @@ final class Spotify {
             if (j.has("art")) art = cover(Base64.getDecoder().decode(j.get("art").getAsString()));
             else if (art == null && j.has("artUrl")) art = download(j.get("artUrl").getAsString());
             Lyrics found = same ? new Lyrics(old.lines, old.credit) : find(j.has("trackId") ? j.get("trackId").getAsString() : "", title, artist, seconds);
-            song = new Song(id, title, artist, j.get("position").getAsLong(), j.get("at").getAsLong(),
+            song = new Song(id, title, artist, j.get("position").getAsLong(), seconds * 1000, j.get("at").getAsLong(),
                 j.get("playing").getAsBoolean(), found.lines, found.credit, art);
             status = found.lines.isEmpty() ? "No synced lyrics for this song" : "Connected";
         } catch (Exception e) { status = "Error: " + e; }
