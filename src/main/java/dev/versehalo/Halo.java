@@ -48,7 +48,8 @@ public class Halo implements ClientModInitializer {
     private Vec3 eye, fwd, rgt, up;
     private double focal, unit;
     private final Map<Long, Double> lifts = new HashMap<>(); // where each line is while gliding up
-    private long lastFrame;
+    private long lastFrame, songSince;
+    private double followYaw; // trails the real view a little, so following lines don't jerk
     private boolean openGui;
     private final Map<Long, Anchor> anchors = new HashMap<>();
     private String songId = "";
@@ -123,7 +124,7 @@ public class Halo implements ClientModInitializer {
         if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
         if (!cfg.on || s == null || mc.player == null) return;
         if (!s.id().equals(songId)) { // measurements are redone per song, so a font change is picked up
-            songId = s.id(); anchors.clear(); lifts.clear(); WRAPS.clear(); GLYPHS.clear();
+            songId = s.id(); songSince = System.nanoTime(); anchors.clear(); lifts.clear(); WRAPS.clear(); GLYPHS.clear();
         }
 
         if (moved) { moved = false; anchors.clear(); }
@@ -162,6 +163,7 @@ public class Halo implements ClientModInitializer {
         long frame = System.nanoTime();
         double glide = Math.min(1, (frame - lastFrame) / 1e9 * 12);
         lastFrame = frame;
+        followYaw += Math.IEEEremainder(look - followYaw, 2 * Math.PI) * Math.min(1, glide * 0.7);
         for (int i = showing.size() - 1; i >= 0; i--) { // newest sits at the anchor, older ones above
             Lrc.Line line = showing.get(i);
             float alpha = Math.min(1f, (t - line.start()) / 250f);
@@ -169,7 +171,7 @@ public class Halo implements ClientModInitializer {
             alpha = Math.clamp(alpha, 0f, 1f);
             alpha = alpha * alpha * (3 - 2 * alpha); // ease in and out
             boolean scattered = cfg.placement == 1;
-            Anchor at = cfg.follow ? place(head, look, line)
+            Anchor at = cfg.follow ? place(head, followYaw, line)
                 : anchors.computeIfAbsent(line.start(), k -> place(head, look, line));
             if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
             double shown = lifts.getOrDefault(line.start(), lift);
@@ -248,20 +250,22 @@ public class Halo implements ClientModInitializer {
         boolean right = boxX + boxW / 2 > g.guiWidth() / 2, bottom = boxY > g.guiHeight() / 2;
 
         g.pose().pushMatrix();
-        g.pose().translate(boxX, boxY);
+        float left = 1 - Math.clamp((System.nanoTime() - songSince) / 450e6f, 0f, 1f); // a new song slides in
+        g.pose().translate(boxX + left * left * left * (boxW + 10) * (right ? 1 : -1), boxY);
         g.pose().scale(scale);
+        float px = cfg.cardScale / 100f * UI_SCALE; // screen pixels per card unit
         if (cfg.card) {
             if (cfg.cardBack) {
                 int back = cfg.backAlpha * 255 / 100 << 24 | backColor();
-                if (wide) g.fill(-4, -4, w + 4, h + 4, back);
-                else g.fill(textX, textY, textX + textW, textY + block, back);
+                if (wide) round(g, -4, -4, w + 8, h + 8, 7, back, px);
+                else round(g, textX, textY, textW, block, 6, back, px);
             }
             int text = palette(cfg.cardText);
             int titleX = wide ? textX + 5 : (w - titleW) / 2;
             int artistX = wide ? textX + 5 : (w - artistW) / 2;
             g.text(mc.font, s.title(), titleX, textY + 3, 0xFF000000 | text, true);
             g.text(mc.font, s.artist(), artistX, textY + 13, 0xBB000000 | text, true);
-            if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text);
+            if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text, px);
         }
         // source credit, required by Spicy Lyrics; stays on even with the song card off
         int y = bottom ? -credit.length * 10 - 4 : h + 6;
@@ -285,15 +289,36 @@ public class Halo implements ClientModInitializer {
         g.pose().popMatrix();
     }
 
-    private static void timeBar(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s, int x, int y, int w, int text) {
+    private static void timeBar(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s, int x, int y, int w, int text, float px) {
         long now = Math.clamp(s.now(), 0, s.duration());
-        int done = (int) (w * now / s.duration()), color = 0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor));
-        g.fill(x, y, x + w, y + 3, 0x60FFFFFF);
-        g.fill(x, y, x + done, y + 3, color);
-        g.fill(x + done - 1, y - 1, x + done + 2, y + 4, color); // handle
+        float done = w * (float) now / s.duration();
+        int color = 0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor));
+        round(g, x, y, w, 3, 1.5f, 0x60FFFFFF, px);
+        round(g, x, y, Math.max(3, done), 3, 1.5f, color, px);
+        round(g, x + done - 2.5f, y - 1, 5, 5, 2.5f, color, px); // handle
         String total = clock(s.duration());
         g.text(mc.font, clock(now), x, y + 6, 0xBB000000 | text, true);
         g.text(mc.font, total, x + w - mc.font.width(total), y + 6, 0xBB000000 | text, true);
+    }
+
+    /** A rectangle with smooth round corners, drawn in screen pixels with faded edges. */
+    static void round(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius, int color, float px) {
+        int x0 = Math.round(x * px), y0 = Math.round(y * px), x1 = Math.round((x + w) * px), y1 = Math.round((y + h) * px);
+        int r = Math.max(0, Math.min(Math.round(radius * px), Math.min(x1 - x0, y1 - y0) / 2));
+        g.pose().pushMatrix();
+        g.pose().scale(1 / px);
+        g.fill(x0, y0 + r, x1, y1 - r, color);
+        for (int i = 0; i < r; i++) {
+            double dy = r - i - 0.5, inset = r - Math.sqrt(r * r - dy * dy);
+            int whole = (int) inset;
+            int edge = (int) ((color >>> 24) * (1 - (inset - whole))) << 24 | color & 0xFFFFFF;
+            for (int row = y0 + i, pass = 0; pass < 2; row = y1 - 1 - i, pass++) {
+                g.fill(x0 + whole, row, x0 + whole + 1, row + 1, edge);
+                g.fill(x0 + whole + 1, row, x1 - whole - 1, row + 1, color);
+                g.fill(x1 - whole - 1, row, x1 - whole, row + 1, edge);
+            }
+        }
+        g.pose().popMatrix();
     }
 
     private static String clock(long ms) {
@@ -308,7 +333,13 @@ public class Halo implements ClientModInitializer {
     /** One texture per song, replacing the last one. */
     private static void upload(Minecraft mc, int[] art) {
         NativeImage image = new NativeImage(Spotify.ART, Spotify.ART, false);
-        for (int i = 0; i < art.length; i++) image.setPixel(i % Spotify.ART, i / Spotify.ART, art[i]);
+        int n = Spotify.ART, r = n / 12;
+        for (int i = 0; i < art.length; i++) {
+            double dx = Math.max(0, Math.abs(i % n + 0.5 - n / 2.0) - (n / 2.0 - r));
+            double dy = Math.max(0, Math.abs(i / n + 0.5 - n / 2.0) - (n / 2.0 - r));
+            int solid = (int) (255 * Math.clamp(r + 0.5 - Math.hypot(dx, dy), 0, 1));
+            image.setPixel(i % n, i / n, solid << 24 | art[i] & 0xFFFFFF);
+        }
         mc.getTextureManager().register(COVER, new DynamicTexture(() -> "versehalo cover", image));
     }
 
@@ -483,21 +514,31 @@ public class Halo implements ClientModInitializer {
         Spot spot = push(g, p, pop, width);
         if (spot == null) return;
         int x = -width / 2;
-        int cut = (int) Math.round(fill * letters.length); // letters sung so far
+        double sungLetters = fill * letters.length;
+        int cut = (int) sungLetters; // letters fully sung
+        float part = (float) (sungLetters - cut); // how far into the next one, which fades to sung
         if (!cfg.wave && !cfg.chroma && boost == 0) {
             int split = w.offsetByCodePoints(0, cut);
             if (cut > 0) piece(g, mc, w.substring(0, split), x, -4, true, alpha, 0);
-            if (cut < letters.length) piece(g, mc, w.substring(split), x + at[cut], -4, false, alpha, 0);
+            if (cut < letters.length) {
+                piece(g, mc, w.substring(split), x + at[cut], -4, false, alpha, 0);
+                if (part > 0) piece(g, mc, letters[cut], x + at[cut], -4, true, alpha * part, 0);
+            }
         } else { // letter by letter
             long now = System.currentTimeMillis();
             for (int i = 0; i < letters.length; i++) {
                 int left = x + at[i];
                 double along = spot.x + left * spot.scale;
-                int dy = cfg.wave ? (int) Math.round(Math.sin(now / 180.0 + along / 25.0) * 2) : 0;
+                float dy = cfg.wave ? (float) Math.sin(now / 180.0 + along / 25.0) * 2 : 0;
                 // a held word ripples upward, letter by letter
-                if (boost > 0) dy -= (int) Math.round(boost * (1 + Math.sin(now / 140.0 - i * 0.7)));
-                if (boost > 0 && i < cut) ring(g, mc, letters[i], left, -4 + dy, 2, argb(alpha * 0.12f * boost, color()));
-                piece(g, mc, letters[i], left, -4 + dy, i < cut, alpha, (float) (now % 4000 / 4000.0 + along / 600.0));
+                if (boost > 0) dy -= (float) (boost * (1 + Math.sin(now / 140.0 - i * 0.7)));
+                float hue = (float) (now % 4000 / 4000.0 + along / 600.0);
+                g.pose().pushMatrix();
+                g.pose().translate(0, dy); // a fraction of a font pixel at a time, not in steps
+                if (boost > 0 && i < cut) halo(g, mc, letters[i], left, -4, argb(alpha * 0.12f * boost, color()));
+                piece(g, mc, letters[i], left, -4, i < cut, alpha, hue);
+                if (i == cut && part > 0) piece(g, mc, letters[i], left, -4, true, alpha * part, hue);
+                g.pose().popMatrix();
             }
         }
         if (cfg.sparks && fill > 0 && fill < 1) sparks(g, x, width, (float) fill, alpha, w.hashCode());
@@ -508,9 +549,10 @@ public class Halo implements ClientModInitializer {
     private static void sparks(GuiGraphicsExtractor g, int x, int width, float fill, float alpha, int seed) {
         for (int i = 0; i < 8; i++) {
             int random = (seed + i) * 0x9E3779B9 >>> 8;
-            int px = x + width * (2 * i + 1) / 16 + Math.round((random % 9 - 4) * fill * 2);
-            int py = -4 - Math.round(fill * (5 + random % 8));
-            g.fill(px, py, px + 1, py + 1, argb(alpha * (1 - fill), i % 2 == 0 ? 0xFFFFFF : color()));
+            g.pose().pushMatrix();
+            g.pose().translate(x + width * (2 * i + 1) / 16f + (random % 9 - 4) * fill * 2, -4 - fill * (5 + random % 8));
+            g.fill(0, 0, 1, 1, argb(alpha * (1 - fill), i % 2 == 0 ? 0xFFFFFF : color()));
+            g.pose().popMatrix();
         }
     }
 
@@ -548,16 +590,16 @@ public class Halo implements ClientModInitializer {
         int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF : color();
         float edge = cfg.outline ? alpha * (lit ? 0.6f : 0.4f) : 0;
         if (!lit) {
-            if (edge > 0) ring(g, mc, text, x, y, 1, argb(edge, 0));
+            if (edge > 0) ring(g, mc, text, x, y, argb(edge, 0));
             g.text(mc.font, text, x, y, argb(alpha * cfg.dim / 100f, 0xFFFFFF), cfg.shadow);
             return;
         }
         int level = Math.floorMod(cfg.glowLevel, 4);
         // faint halo around crisp, lighter letters, so the letter shapes stay readable
-        if (level >= 2) ring(g, mc, text, x, y, 2, argb(alpha * (level == 2 ? 0.08f : 0.13f), color));
+        if (level >= 2) halo(g, mc, text, x, y, argb(alpha * (level == 2 ? 0.08f : 0.13f), color));
         // the inner glow and the black outline cover the same pixels, so they are blended and drawn once
         float glow = level == 0 ? 0 : alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f) * (1 - edge);
-        if (glow + edge > 0) ring(g, mc, text, x, y, 1, argb(glow + edge, shade(color, glow / (glow + edge))));
+        if (glow + edge > 0) ring(g, mc, text, x, y, argb(glow + edge, shade(color, glow / (glow + edge))));
         int pale = (color >> 1 & 0x7F7F7F) + 0x7F7F7F; // halfway to white
         g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : fromAlbum() || Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
     }
@@ -566,11 +608,22 @@ public class Halo implements ClientModInitializer {
         return (int) ((rgb >> 16 & 255) * k) << 16 | (int) ((rgb >> 8 & 255) * k) << 8 | (int) ((rgb & 255) * k);
     }
 
-    private static void ring(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, int r, int color) {
-        g.text(mc.font, text, x - r, y, color, false);
-        g.text(mc.font, text, x + r, y, color, false);
-        g.text(mc.font, text, x, y - r, color, false);
-        g.text(mc.font, text, x, y + r, color, false);
+    /** Four copies one pixel out: the inner glow or outline. */
+    private static void ring(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, int color) {
+        g.text(mc.font, text, x - 1, y, color, false);
+        g.text(mc.font, text, x + 1, y, color, false);
+        g.text(mc.font, text, x, y - 1, color, false);
+        g.text(mc.font, text, x, y + 1, color, false);
+    }
+
+    /** The outer glow, on the diagonals so that with the inner one it looks round. */
+    private static void halo(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, int color) {
+        for (int i = 0; i < 4; i++) {
+            g.pose().pushMatrix();
+            g.pose().translate(i % 2 == 0 ? -1.5f : 1.5f, i < 2 ? -1.5f : 1.5f);
+            g.text(mc.font, text, x, y, color, false);
+            g.pose().popMatrix();
+        }
     }
 
     private record Spot(double x, float scale) {}

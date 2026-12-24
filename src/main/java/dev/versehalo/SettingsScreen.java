@@ -21,6 +21,10 @@ final class SettingsScreen extends Screen {
     private String note = "";
     private Row dragging;
     private float zoom = 1; // undoes the GUI Scale setting; the menu is laid out in its own units
+    private float px = 1; // screen pixels per menu unit
+    private float tabAt = tab; // where the tab highlight is while gliding
+    private final Map<String, Float> knobs = new HashMap<>(); // the same for each switch
+    private long lastFrame;
 
     /** A switch has on, a slider has get and set, anything else is a button showing value. */
     private record Row(String label, Supplier<String> value, Runnable click, BooleanSupplier on,
@@ -199,13 +203,8 @@ final class SettingsScreen extends Screen {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
-    /** A rectangle with clipped corners. */
-    private static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
-        g.fill(x + 2, y, x + w - 2, y + 1, color);
-        g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
-        g.fill(x, y + 2, x + w, y + h - 2, color);
-        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
-        g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
+    private void box(GuiGraphicsExtractor g, float x, float y, float w, float h, int color) {
+        Halo.round(g, x, y, w, h, Math.min(6, h / 2), color, px);
     }
 
     private void label(GuiGraphicsExtractor g, String text, int x, int y, int color) {
@@ -218,6 +217,11 @@ final class SettingsScreen extends Screen {
         // same size at any GUI Scale, but never bigger than the window
         zoom = Math.min(Halo.UI_SCALE / (float) minecraft.getWindow().getGuiScale(),
             Math.min(width / (W + 8f), height / (H + 8f)));
+        px = zoom * (float) minecraft.getWindow().getGuiScale();
+        long now = System.nanoTime();
+        float glide = Math.min(1, (now - lastFrame) / 1e9f * 16);
+        lastFrame = now;
+        tabAt += (tab - tabAt) * glide;
         int mx = (int) (mouseX / zoom), my = (int) (mouseY / zoom);
         g.pose().pushMatrix();
         g.pose().scale(zoom);
@@ -225,11 +229,12 @@ final class SettingsScreen extends Screen {
         box(g, x, y, W, H, PANEL);
         box(g, x, y, SIDE_W, H, SIDE);
         label(g, "VERSE HALO", x + 12, y + 12, TEXT);
+        float at = y + 34 + tabAt * 20;
+        box(g, x + 6, at, SIDE_W - 12, 18, ACCENT);
+        box(g, x + 2, at + 4, 2, 10, TEXT);
         for (int i = 0; i < TABS.length; i++) {
             int ty = y + 34 + i * 20;
-            if (i == tab) box(g, x + 6, ty, SIDE_W - 12, 18, ACCENT);
-            else if (in(mx, my, x + 6, ty, SIDE_W - 12, 18)) box(g, x + 6, ty, SIDE_W - 12, 18, HOVER);
-            if (i == tab) g.fill(x + 2, ty + 4, x + 4, ty + 14, TEXT);
+            if (i != tab && in(mx, my, x + 6, ty, SIDE_W - 12, 18)) box(g, x + 6, ty, SIDE_W - 12, 18, HOVER);
             label(g, TABS[i], x + 13, ty + 5, i == tab ? TEXT : MUTED);
         }
         label(g, TABS[tab], cx + 2, y + 12, TEXT);
@@ -245,14 +250,16 @@ final class SettingsScreen extends Screen {
             label(g, row.label(), cx + 8, ry + 6, TEXT);
             if (row.on() != null) { // switch
                 boolean on = row.on().getAsBoolean();
+                float to = on ? 1 : 0, was = knobs.getOrDefault(row.label(), to), slid = was + (to - was) * glide;
+                knobs.put(row.label(), slid);
                 box(g, end - 22, ry + 4, 22, 11, on ? ACCENT : 0xFF4A4E5E);
-                box(g, on ? end - 10 : end - 20, ry + 6, 8, 7, TEXT);
+                box(g, end - 20 + 11 * slid, ry + 6, 7, 7, TEXT);
             } else if (row.get() != null) { // slider
                 int v = row.get().getAsInt(), from = end - 100;
                 int fill = (int) (100 * Math.clamp((v - row.min()) / (double) (row.max() - row.min()), 0, 1));
-                g.fill(from, ry + 8, end, ry + 11, 0xFF4A4E5E);
-                g.fill(from, ry + 8, from + fill, ry + 11, ACCENT);
-                box(g, from + fill - 3, ry + 5, 6, 9, TEXT);
+                box(g, from, ry + 8, 100, 3, 0xFF4A4E5E);
+                box(g, from, ry + 8, Math.max(3, fill), 3, ACCENT);
+                box(g, from + fill - 4.5f, ry + 5, 9, 9, TEXT);
                 String number = String.valueOf(v);
                 label(g, number, from - 8 - font.width(number), ry + 6, MUTED);
             } else {

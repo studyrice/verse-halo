@@ -59,7 +59,7 @@ final class Lyrics {
 
     /** The body at a web address, or null if the server has nothing. Headers come in name, value pairs. */
     private static String text(String url, String... headers) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/1.24")
+        var request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/2.0")
             .timeout(java.time.Duration.ofSeconds(8));
         if (headers.length > 0) request.headers(headers);
         var r = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
