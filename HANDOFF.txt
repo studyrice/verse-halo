@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.17.0)
+VERSE HALO - notes for the next AI assistant (current version 1.18.0)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -26,7 +26,7 @@ Spotify's Web API was dropped because it needs Premium for the app owner.
 
 BUILD STATUS
 1.14.0 built successfully on the user's PC.
-1.15.0, 1.16.0 and 1.17.0: NOT confirmed to build or run. Check this first.
+1.15.0 to 1.18.0: NOT confirmed to build or run. Check this first.
 Windows and macOS song detection: never run.
 
 KNOWN LIMITS
@@ -44,4 +44,6 @@ THE USER'S RULES AND PREFERENCES (follow these)
   halo, not a solid highlight.
 - Song card layout: cover art on top, title beneath it, artist beneath the title.
 - Korean, Japanese and Chinese lines get a subtle translation underneath.
+- Update README.md with every change.
+- No unused or duplicated code.
 - Keep settings easy to find in the in-game menu, styled like a sidebar config panel.

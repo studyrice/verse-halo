@@ -1,7 +1,6 @@
 package dev.versehalo;
 
 import com.google.gson.*;
-import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +48,7 @@ final class Spotify {
                 helper = new ProcessBuilder(command)
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
                 try (var reader = helper.inputReader(StandardCharsets.UTF_8)) {
-                    for (String line; (line = reader.readLine()) != null; ) update(line);
+                    for (String line; (line = reader.readLine()) != null; ) update(JsonParser.parseString(line).getAsJsonObject());
                 }
                 if (!status.startsWith("Error")) status = "Error: media helper stopped";
             } catch (Exception e) { status = "Error: " + e.getMessage(); }
@@ -57,9 +56,8 @@ final class Spotify {
         }
     }
 
-    private static void update(String json) {
+    private static void update(JsonObject j) {
         try {
-            JsonObject j = JsonParser.parseString(json).getAsJsonObject();
             if (j.has("error")) { status = "Error: " + j.get("error").getAsString(); return; }
             String title = j.get("title").getAsString().strip();
             if (title.isEmpty()) { song = null; status = "No player found"; return; }
@@ -103,7 +101,7 @@ final class Spotify {
                     j.addProperty("artUrl", s[4].strip());
                     j.addProperty("at", at);
                 }
-                update(j.toString());
+                update(j);
             } catch (InterruptedException e) { return; }
             catch (Exception e) { status = "Error: " + e.getMessage(); }
         }
@@ -121,13 +119,19 @@ final class Spotify {
         return lines;
     }
 
+    /** The JSON at a web address, or null if the server has nothing. The key may be null. */
+    private static JsonObject get(String url, String key) throws Exception {
+        var req = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/1.18")
+            .timeout(java.time.Duration.ofSeconds(10));
+        if (key != null) req.header("Authorization", "Bearer " + key);
+        var r = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
+        return r.statusCode() == 200 ? JsonParser.parseString(r.body()).getAsJsonObject() : null;
+    }
+
     private static List<Lrc.Line> lookup(String title, String artist, long seconds) throws Exception {
-        var req = HttpRequest.newBuilder(URI.create("https://lrclib.net/api/get?track_name=" + enc(title)
-            + "&artist_name=" + enc(artist) + "&duration=" + seconds))
-            .header("User-Agent", "VerseHalo/1.0").timeout(java.time.Duration.ofSeconds(10)).build();
-        var r = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
-        if (r.statusCode() != 200) return List.of();
-        JsonElement s = JsonParser.parseString(r.body()).getAsJsonObject().get("syncedLyrics");
+        JsonObject found = get("https://lrclib.net/api/get?track_name=" + enc(title)
+            + "&artist_name=" + enc(artist) + "&duration=" + seconds, null);
+        JsonElement s = found == null ? null : found.get("syncedLyrics");
         return s == null || s.isJsonNull() ? List.of() : Lrc.parse(s.getAsString());
     }
 
@@ -177,12 +181,8 @@ final class Spotify {
     }
 
     private static JsonObject api(String key, String path) throws Exception {
-        var req = HttpRequest.newBuilder(URI.create("https://api.spicylyrics.org/v1/" + path))
-            .header("Authorization", "Bearer " + key).header("User-Agent", "VerseHalo/1.2")
-            .timeout(java.time.Duration.ofSeconds(10)).build();
-        var r = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
-        if (r.statusCode() != 200) return null;
-        return JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonObject("Body");
+        JsonObject answer = get("https://api.spicylyrics.org/v1/" + path, key);
+        return answer == null ? null : answer.getAsJsonObject("Body");
     }
 
     private static Lyrics spicy(String key, String trackId, String title, String artist, long seconds) throws Exception {

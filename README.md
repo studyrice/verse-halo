@@ -1,18 +1,38 @@
-# Verse Halo (Fabric, Minecraft 26.3 and 26.4.1)
+# Verse Halo
 
-## Get the jar
-Easiest: make a new GitHub repo, upload everything in this folder (including the hidden .github folder),
-open the Actions tab, and download "mod-26.3" or "mod-26.4.1" from the finished run.
-Or with JDK 25 installed: ./gradlew build for 26.3  (jar appears in build/libs; skip the -sources one if present)
+A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
+Current version: 1.18.0.
+
+## Features
+- Lyrics that face you, from LRCLIB or Spicy Lyrics, with word highlighting and emphasis on held words
+- English translation under Korean, Japanese and Chinese lines
+- Song card with cover art, title and artist
+- Colors (including custom), chroma, glow, outline, shadow, backdrop, wavy and bounce
+- Follow view with random spots, adjustable position, size and spacing, and drag to move
+
+## Build
+With JDK 25: `./gradlew build` (Windows: `.\gradlew.bat build`).
+The jar is in `build/libs`. Skip the `-sources` one if present.
 
 ## Install
-Install Fabric Loader for your version, then put the jar and Fabric API in your mods folder.
+Install Fabric Loader, then put the jar and Fabric API in your mods folder. Remove older Verse Halo jars.
 
 ## Music
-One jar for all three systems. No login or Spotify developer app needed.
-- Linux: install playerctl.
-- Windows 10/11: nothing extra to install.
-- macOS: works with the Spotify and Music apps. Allow the Automation prompt.
+- Linux: install `playerctl`.
+- Windows 10/11: nothing extra (not yet tested).
+- macOS: Spotify or Music; allow the Automation prompt (not yet tested).
 
-Settings: /halo gui. Also: /halo toggle, /halo status.
-Spicy Lyrics (optional, needs an invite): put your secret key in config/versehalo-spicy.txt.
+No Spotify login, developer app or Premium needed.
+
+## Use
+- `/halo gui` opens settings
+- `/halo toggle` turns lyrics on or off
+- `/halo status` shows what is wrong if nothing appears
+
+## Spicy Lyrics (optional)
+Keys are invite only (hi@spicylyrics.org). Copy yours, open `/halo gui`, choose **Spicy Lyrics** and press **Import**.
+Credits for the lyrics are shown on screen.
+
+## Privacy
+Song titles and artists are sent to the lyric services. CJK lyric lines are sent to MyMemory for translation.
+To raise its daily limit you can put your email in `config/versehalo-email.txt`, which is sent to MyMemory.

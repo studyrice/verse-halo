@@ -6,7 +6,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mc: ['26.3', '26.4.1']
+        mc: ['26.3']
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
