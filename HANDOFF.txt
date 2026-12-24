@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.24.1)
+VERSE HALO - notes for the next AI assistant (current version 1.24.2)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -15,7 +15,7 @@ FILES (src/main/java/dev/versehalo)
 Halo.java           drawing, song card, emphasis, config, /halo commands
 Spotify.java        song detection, cover art, background lyric loading
 Lyrics.java         lyric sources, own .lrc files
-SettingsScreen.java custom sidebar menu, Spicy key import from clipboard
+SettingsScreen.java custom sidebar menu; keys and .lrc text are imported from the clipboard
 EditScreen.java     drag to move card and lyrics, scroll to resize
 Translate.java      English under Korean/Japanese/Chinese (Google gtx by default; Gemini, Claude, OpenAI, DeepL with a key)
 Lrc.java            LRC and TTML parsing, line and syllable records
@@ -27,17 +27,24 @@ Spotify's Web API was dropped because it needs Premium for the app owner.
 
 BUILD STATUS
 1.14.0 built successfully on the user's PC.
-1.16.0 menu seen running by the user (clicks were broken, fixed in 1.19.1).
-1.20.0 (time bar, card options, settings scrolling): not yet built with Gradle or seen in game.
-1.21.0 (line placement): not yet built with Gradle or seen in game.
-1.24.0 lyric sources: none called for real except what LRCLIB and Spicy did before.
-1.22.0/1.23.0 translators: never run against the live services. Model names are in Translate.java.
+The user has sent a screenshot of the in-game menu (Position tab, from a build older than 1.21.0).
+1.24.1 is on GitHub. publish.sh builds before it pushes, so it very likely built.
+1.20.0 onward: in-game behaviour not confirmed. The assistant only type-checks against
+hand-made stand-ins for Minecraft and Fabric, as its sandbox can't download those.
+Translators and the lyric sources added in 1.24.0: never run against the live services.
 Windows song detection: reported second-hand as not showing lyrics; cause unknown.
 macOS song detection: never run.
 
+DELIVERING A VERSION
+Zip the repo files (new ones too) at the top level, with no wrapping folder, as
+verse-halo-X.Y.Z.zip. publish.sh is not in the repo and has not been seen by the assistant.
+
 KNOWN LIMITS
 - 26.3 uses SDL: left mouse button is 1. Use InputConstants, never a literal number.
-- Without Spicy word timings, word highlighting and emphasis are estimates.
+- Word timings come from Spicy, or from TTML (BiniLyrics, Unison). Otherwise highlighting
+  and emphasis are estimates.
+- NetEase, QQ Music, Kugou and Google translation use unofficial addresses that can change.
+- Musixmatch uses the official API with the user's own key; synced lyrics depend on their plan.
 - Spicy Lyrics keys are invite only; credits must stay on screen (their terms).
 - Glow and outline draw each word several times and cost FPS.
 - Keep API keys and tokens out of the repo.
