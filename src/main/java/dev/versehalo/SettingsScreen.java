@@ -15,6 +15,7 @@ final class SettingsScreen extends Screen {
     private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics"};
     private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
         HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
+    private static final Runnable RELOAD = () -> Spotify.refetch = true; // look for lyrics again
     private static int tab;
     private int scroll;
     private String note = "";
@@ -112,16 +113,16 @@ final class SettingsScreen extends Screen {
                 button("Copy an .lrc for this song, then", () -> "Import", this::importLrc),
                 button("Delete this song's .lrc", () -> "Remove", () -> {
                     Spotify.Song song = Spotify.song;
-                    if (song != null) remove(Lyrics.file(song.title(), song.artist()), () -> Spotify.refetch = true);
+                    if (song != null) remove(Lyrics.file(song.title(), song.artist()), RELOAD);
                 }),
                 button("Spicy key (" + saved(Lyrics.spicyKey()) + "): copy, then", () -> "Import",
-                    () -> importKey(Lyrics.spicyKey(), "sl_", 4, () -> Spotify.refetch = true)),
+                    () -> importKey(Lyrics.spicyKey(), "sl_", 4, RELOAD)),
                 button("Delete the Spicy key", () -> "Remove",
-                    () -> remove(Lyrics.spicyKey(), () -> Spotify.refetch = true)),
+                    () -> remove(Lyrics.spicyKey(), RELOAD)),
                 button("Musixmatch key (" + saved(Lyrics.musixmatchKey()) + "): copy, then", () -> "Import",
-                    () -> importKey(Lyrics.musixmatchKey(), "", 20, () -> Spotify.refetch = true)),
+                    () -> importKey(Lyrics.musixmatchKey(), "", 20, RELOAD)),
                 button("Delete the Musixmatch key", () -> "Remove",
-                    () -> remove(Lyrics.musixmatchKey(), () -> Spotify.refetch = true)));
+                    () -> remove(Lyrics.musixmatchKey(), RELOAD)));
         };
     }
 
@@ -144,8 +145,7 @@ final class SettingsScreen extends Screen {
     private static String saved(Path key) { return Files.exists(key) ? "Saved" : "None"; }
 
     /** The rows on screen; long tabs scroll with the mouse wheel. */
-    private List<Row> visible() {
-        List<Row> all = rows();
+    private List<Row> visible(List<Row> all) {
         return all.subList(scroll, Math.min(all.size(), scroll + SHOWN));
     }
 
@@ -223,9 +223,10 @@ final class SettingsScreen extends Screen {
         }
         label(g, TABS[tab], cx + 2, y + 12, TEXT);
         label(g, "x", x + W - 16, y + 11, MUTED);
-        if (rows().size() > SHOWN) label(g, "scroll for more", x + W - 110, y + 12, MUTED);
+        List<Row> all = rows(); // built once per frame: it checks the key files
+        if (all.size() > SHOWN) label(g, "scroll for more", x + W - 110, y + 12, MUTED);
 
-        List<Row> rows = visible();
+        List<Row> rows = visible(all);
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
             int ry = y + 30 + i * ROW_H, end = cx + cw - 8;
@@ -272,7 +273,7 @@ final class SettingsScreen extends Screen {
         if (in(e.x(), e.y(), x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)
             if (in(e.x(), e.y(), x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; scroll = 0; note = ""; return true; }
-        List<Row> rows = visible();
+        List<Row> rows = visible(rows());
         for (int i = 0; i < rows.size(); i++) {
             if (!in(e.x(), e.y(), cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
             Row row = rows.get(i);

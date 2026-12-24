@@ -18,22 +18,29 @@ final class Spotify {
     static volatile boolean refetch; // set when the lyric settings change
 
     // lyrics load on their own thread: trying several sources can take a while
-    private static final ExecutorService LOADER = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "versehalo-lyrics"); t.setDaemon(true); return t;
-    });
+    private static final ExecutorService LOADER = Executors.newSingleThreadExecutor(r -> daemon(r, "versehalo-lyrics"));
     private static volatile String wanted = "";
     private static volatile Lyrics.Found loaded; // for the wanted song; null while searching
 
     private static volatile Process helper;
 
+    static Thread daemon(Runnable task, String name) {
+        Thread t = new Thread(task, name);
+        t.setDaemon(true);
+        return t;
+    }
+
+    private static String artUrl = ""; // the last cover address tried, and how often
+    private static int artTries;
+
     static void start() {
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         Runnable source = os.startsWith("windows") || os.startsWith("mac") ? () -> run(os.startsWith("mac")) : Spotify::linux;
-        Thread t = new Thread(source, "versehalo"); t.setDaemon(true); t.start();
+        daemon(source, "versehalo").start();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (helper != null) helper.destroy(); }));
     }
 
-    /** Runs the PowerShell helper and reads it line by line, restarting it if it stops. */
+    /** Runs the Windows or macOS helper and reads it line by line, restarting it if it stops. */
     private static void run(boolean mac) {
         while (true) {
             try {
@@ -68,7 +75,11 @@ final class Spotify {
             boolean sameSong = old != null && old.id.equals(id);
             int[] art = sameSong ? old.art : null;
             if (j.has("art")) art = cover(Base64.getDecoder().decode(j.get("art").getAsString()));
-            else if (art == null && j.has("artUrl")) art = download(j.get("artUrl").getAsString());
+            else if (art == null && j.has("artUrl")) {
+                String url = j.get("artUrl").getAsString();
+                if (!sameSong || !url.equals(artUrl)) { artUrl = url; artTries = 0; }
+                if (artTries++ < 5) art = download(url); // then give up rather than retry all song
+            }
             if (!sameSong || refetch) {
                 refetch = false;
                 loaded = null;

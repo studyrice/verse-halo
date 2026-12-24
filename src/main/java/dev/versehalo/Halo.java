@@ -30,7 +30,7 @@ public class Halo implements ClientModInitializer {
 
     /** The field of view actually being drawn, so zoom is followed. Falls back to the option. */
     private static double fov(Minecraft mc) {
-        try {
+        if (!noCameraFov) try {
             if (cameraMethod == null) cameraMethod = mc.gameRenderer.getClass().getMethod("mainCamera");
             Object camera = cameraMethod.invoke(mc.gameRenderer);
             if (fovMethod == null) {
@@ -38,8 +38,11 @@ public class Halo implements ClientModInitializer {
                 fovMethod.setAccessible(true);
             }
             return ((Number) fovMethod.invoke(camera)).doubleValue();
-        } catch (ReflectiveOperationException e) { return mc.options.fov().get(); }
+        } catch (NoSuchMethodException e) { noCameraFov = true; }
+        catch (ReflectiveOperationException e) {} // this frame only
+        return mc.options.fov().get();
     }
+    private static boolean noCameraFov;
     private static Path cfgFile;
     private Vec3 eye, fwd, rgt, up;
     private double focal, unit;
@@ -50,7 +53,8 @@ public class Halo implements ClientModInitializer {
     private String songId = "";
     private List<Lrc.Line> scanned;
     private long rescan;
-    private static final Map<String, List<String[]>> WRAPS = new HashMap<>();
+    private static final Map<String, Layout> WRAPS = new HashMap<>();
+    private static final Map<String, Glyphs> GLYPHS = new HashMap<>();
     private static java.lang.reflect.Method cameraMethod, fovMethod;
     private int[] artSeen, uploaded;
     private static final Identifier COVER = Identifier.fromNamespaceAndPath("versehalo", "cover");
@@ -60,6 +64,12 @@ public class Halo implements ClientModInitializer {
     /** Where a line sits, and which way its rows stack. */
     private record Anchor(Vec3 pos, Vec3 up) {
         Vec3 raised(double blocks) { return pos.add(up.scale(blocks)); }
+    }
+    private record Row(String text, String[] words) {}
+    private record Layout(List<Row> rows, int letters) {}
+    /** A word's letters, and how far into the word each starts; the last entry is its width. */
+    private record Glyphs(String[] letters, int[] at) {
+        int width() { return at[letters.length]; }
     }
     private static final Vec3 UPRIGHT = new Vec3(0, 1, 0);
 
@@ -109,7 +119,9 @@ public class Halo implements ClientModInitializer {
         // opened here, a frame later, so closing chat does not close it again
         if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
         if (!cfg.on || s == null || mc.player == null) return;
-        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); lifts.clear(); }
+        if (!s.id().equals(songId)) { // measurements are redone per song, so a font change is picked up
+            songId = s.id(); anchors.clear(); lifts.clear(); WRAPS.clear(); GLYPHS.clear();
+        }
 
         if (moved) { moved = false; anchors.clear(); }
         card(g, mc, s);
@@ -159,6 +171,7 @@ public class Halo implements ClientModInitializer {
             double shown = lifts.getOrDefault(line.start(), lift);
             shown += (lift - shown) * glide;
             lifts.put(line.start(), shown);
+            if (alpha < 0.01f) continue; // invisible: nothing to draw
             line(g, mc, new Anchor(at.raised(shown * unit), at.up), line, t, alpha);
         }
     }
@@ -166,9 +179,9 @@ public class Halo implements ClientModInitializer {
     private int rowPitch() { return 11 + cfg.spacing / 2; }
 
     private int height(Lrc.Line line) {
-        int h = layout(line.text()).size() * rowPitch();
+        int h = layout(line.text()).rows().size() * rowPitch();
         String english = cfg.translate ? Translate.get(line.text()) : null;
-        return english == null ? h : h + layout(english).size() * 9;
+        return english == null ? h : h + layout(english).rows().size() * 9;
     }
 
     /** Where a line goes right now. It stays there, or with follow view on is worked out again every frame. */
@@ -207,7 +220,8 @@ public class Halo implements ClientModInitializer {
         boolean bar = cfg.card && cfg.timeBar && s.duration() > 0;
         boolean wide = cfg.card && cfg.wide; // cover on the left, everything else beside it
         int block = !cfg.card ? 0 : bar ? 42 : 24; // height of title, artist and time bar
-        int textW = cfg.card ? Math.max(Math.max(mc.font.width(s.title()), mc.font.width(s.artist())) + 10,
+        int titleW = mc.font.width(s.title()), artistW = mc.font.width(s.artist());
+        int textW = cfg.card ? Math.max(Math.max(titleW, artistW) + 10,
             bar ? wide ? 150 : 100 : 0) : 0;
         int gap = wide && art ? 6 : 0;
         int textX = wide ? size + gap : (Math.max(size, textW) - textW) / 2;
@@ -239,8 +253,8 @@ public class Halo implements ClientModInitializer {
                 else g.fill(textX, textY, textX + textW, textY + block, back);
             }
             int text = palette(cfg.cardText);
-            int titleX = wide ? textX + 5 : (w - mc.font.width(s.title())) / 2;
-            int artistX = wide ? textX + 5 : (w - mc.font.width(s.artist())) / 2;
+            int titleX = wide ? textX + 5 : (w - titleW) / 2;
+            int artistX = wide ? textX + 5 : (w - artistW) / 2;
             g.text(mc.font, s.title(), titleX, textY + 3, 0xFF000000 | text, true);
             g.text(mc.font, s.artist(), artistX, textY + 13, 0xBB000000 | text, true);
             if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text);
@@ -316,29 +330,45 @@ public class Halo implements ClientModInitializer {
         }
     }
 
-    private static List<String[]> layout(String text) {
-        if (WRAPS.size() > 500) WRAPS.clear();
+    /** Wrapped rows and the letter count, worked out once per line. */
+    private static Layout layout(String text) {
         return WRAPS.computeIfAbsent(text, Halo::wrap);
     }
 
-    private static List<String[]> wrap(String text) {
-        List<String[]> rows = new ArrayList<>();
+    private static Layout wrap(String text) {
+        List<Row> rows = new ArrayList<>();
         StringBuilder row = new StringBuilder();
+        int letters = 0;
         for (String w : text.split(" +")) {
-            if (!row.isEmpty() && row.length() + w.length() > 22) { rows.add(row.toString().split(" ")); row.setLength(0); }
+            if (!row.isEmpty() && row.length() + w.length() > 22) { rows.add(row(row)); row.setLength(0); }
             if (!row.isEmpty()) row.append(' ');
             row.append(w);
+            letters += w.length();
         }
-        rows.add(row.toString().split(" "));
-        return rows;
+        rows.add(row(row));
+        return new Layout(rows, letters);
+    }
+
+    private static Row row(StringBuilder text) {
+        String joined = text.toString();
+        return new Row(joined, joined.split(" "));
+    }
+
+    private static Glyphs glyphs(Minecraft mc, String word) {
+        return GLYPHS.computeIfAbsent(word, w -> {
+            String[] letters = w.codePoints().mapToObj(Character::toString).toArray(String[]::new);
+            int[] at = new int[letters.length + 1];
+            for (int i = 0, end = 0; i < letters.length; i++) at[i + 1] = mc.font.width(w.substring(0, end += letters[i].length()));
+            return new Glyphs(letters, at);
+        });
     }
 
     private void line(GuiGraphicsExtractor g, Minecraft mc, Anchor a, Lrc.Line line, long t, float alpha) {
-        String text = line.text().isEmpty() ? "• • •" : line.text();
-        List<String[]> rows = layout(text); // cached
+        Layout layout = layout(line.text().isEmpty() ? "• • •" : line.text()); // cached
+        List<Row> rows = layout.rows();
 
         // ponytail: LRCLIB only times lines, so words are estimated by length
-        int total = text.replace(" ", "").length(), done = 0;
+        int total = layout.letters(), done = 0;
         double sung = Math.min(1, (t - line.start()) / Math.max(1.0, (line.end() - line.start()) * 0.9)) * total;
         if (!line.syls().isEmpty()) { // real word timings
             sung = 0;
@@ -347,10 +377,10 @@ public class Halo implements ClientModInitializer {
         Vec3 away = new Vec3(a.pos.x - eye.x, 0, a.pos.z - eye.z);
         Vec3 right = away.lengthSqr() < 0.25 ? rgt : new Vec3(-away.z, 0, away.x).normalize();
         for (int r = 0; r < rows.size(); r++) {
-            double x = -mc.font.width(String.join(" ", rows.get(r))) / 2.0;
+            double x = -mc.font.width(rows.get(r).text()) / 2.0;
             backdrop(g, a.raised(-r * rowPitch() * unit + (1 - alpha) * 0.3), (int) (-x * 2), alpha);
-            for (String w : rows.get(r)) {
-                int width = mc.font.width(w);
+            for (String w : rows.get(r).words()) {
+                int width = glyphs(mc, w).width();
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
@@ -364,8 +394,8 @@ public class Halo implements ClientModInitializer {
         String english = cfg.translate ? Translate.get(line.text()) : null;
         if (english != null) {
             double y = -rows.size() * rowPitch() * unit;
-            for (String[] row : layout(english)) {
-                subtitle(g, mc, a.raised(y + (1 - alpha) * 0.3), String.join(" ", row), alpha);
+            for (Row row : layout(english).rows()) {
+                subtitle(g, mc, a.raised(y + (1 - alpha) * 0.3), row.text(), alpha);
                 y -= 9 * unit;
             }
         }
@@ -414,27 +444,28 @@ public class Halo implements ClientModInitializer {
 
     /** Projects a world point to the screen and draws a glowing, filling word there. */
     private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha, float boost) {
-        int width = mc.font.width(w);
+        Glyphs glyphs = glyphs(mc, w);
+        String[] letters = glyphs.letters();
+        int[] at = glyphs.at();
+        int width = glyphs.width();
         Spot spot = push(g, p, pop, width);
         if (spot == null) return;
         int x = -width / 2;
-        int cut = (int) Math.round(fill * w.codePointCount(0, w.length()));
-        cut = w.offsetByCodePoints(0, cut);
+        int cut = (int) Math.round(fill * letters.length); // letters sung so far
         if (!cfg.wave && !cfg.chroma && boost == 0) {
-            if (cut > 0) piece(g, mc, w.substring(0, cut), x, -4, true, alpha, 0);
-            if (cut < w.length()) piece(g, mc, w.substring(cut), x + mc.font.width(w.substring(0, cut)), -4, false, alpha, 0);
+            int split = w.offsetByCodePoints(0, cut);
+            if (cut > 0) piece(g, mc, w.substring(0, split), x, -4, true, alpha, 0);
+            if (cut < letters.length) piece(g, mc, w.substring(split), x + at[cut], -4, false, alpha, 0);
         } else { // letter by letter
             long now = System.currentTimeMillis();
-            for (int i = 0; i < w.length(); i = w.offsetByCodePoints(i, 1)) {
-                int at = x + mc.font.width(w.substring(0, i));
-                double along = spot.x + at * spot.scale;
+            for (int i = 0; i < letters.length; i++) {
+                int left = x + at[i];
+                double along = spot.x + left * spot.scale;
                 int dy = cfg.wave ? (int) Math.round(Math.sin(now / 180.0 + along / 25.0) * 2) : 0;
                 // a held word ripples upward, letter by letter
                 if (boost > 0) dy -= (int) Math.round(boost * (1 + Math.sin(now / 140.0 - i * 0.7)));
-                if (boost > 0 && i < cut) ring(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, 2,
-                    argb(alpha * 0.12f * boost, color()));
-                piece(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, i < cut, alpha,
-                    (float) (now % 4000 / 4000.0 + along / 600.0));
+                if (boost > 0 && i < cut) ring(g, mc, letters[i], left, -4 + dy, 2, argb(alpha * 0.12f * boost, color()));
+                piece(g, mc, letters[i], left, -4 + dy, i < cut, alpha, (float) (now % 4000 / 4000.0 + along / 600.0));
             }
         }
         g.pose().popMatrix();
@@ -450,19 +481,24 @@ public class Halo implements ClientModInitializer {
 
     private void piece(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, boolean lit, float alpha, float hue) {
         int color = cfg.chroma ? java.awt.Color.HSBtoRGB(hue, 0.6f, 1f) & 0xFFFFFF : color();
-        int edge = argb(alpha * (lit ? 0.6f : 0.4f), 0x000000);
+        float edge = cfg.outline ? alpha * (lit ? 0.6f : 0.4f) : 0;
         if (!lit) {
-            if (cfg.outline) ring(g, mc, text, x, y, 1, edge);
+            if (edge > 0) ring(g, mc, text, x, y, 1, argb(edge, 0));
             g.text(mc.font, text, x, y, argb(alpha * cfg.dim / 100f, 0xFFFFFF), cfg.shadow);
             return;
         }
         int level = Math.floorMod(cfg.glowLevel, 4);
         // faint halo around crisp, lighter letters, so the letter shapes stay readable
         if (level >= 2) ring(g, mc, text, x, y, 2, argb(alpha * (level == 2 ? 0.08f : 0.13f), color));
-        if (level > 0) ring(g, mc, text, x, y, 1, argb(alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f), color));
-        if (cfg.outline) ring(g, mc, text, x, y, 1, edge);
+        // the inner glow and the black outline cover the same pixels, so they are blended and drawn once
+        float glow = level == 0 ? 0 : alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f) * (1 - edge);
+        if (glow + edge > 0) ring(g, mc, text, x, y, 1, argb(glow + edge, shade(color, glow / (glow + edge))));
         int pale = (color >> 1 & 0x7F7F7F) + 0x7F7F7F; // halfway to white
         g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
+    }
+
+    private static int shade(int rgb, float k) {
+        return (int) ((rgb >> 16 & 255) * k) << 16 | (int) ((rgb >> 8 & 255) * k) << 8 | (int) ((rgb & 255) * k);
     }
 
     private static void ring(GuiGraphicsExtractor g, Minecraft mc, String text, int x, int y, int r, int color) {

@@ -16,9 +16,7 @@ final class Translate {
         + "Translate each into natural English, using the whole song for context and keeping its tone and slang. "
         + "Reply with only a JSON array of strings: one translation per input line, same order, same length.";
     private static final HttpClient HTTP = HttpClient.newHttpClient();
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "versehalo-translate"); t.setDaemon(true); return t;
-    });
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> Spotify.daemon(r, "versehalo-translate"));
     private static final Map<String, String> DONE = new ConcurrentHashMap<>();
     private static final Set<String> ASKED = ConcurrentHashMap.newKeySet();
     private static final long[] pausedUntil = new long[NAMES.length];
@@ -39,25 +37,37 @@ final class Translate {
         problem = "";
     }
 
+    /** Queues the lines not asked about yet. All the work happens off the drawing thread. */
     static void song(List<Lrc.Line> lines) {
-        String all = lines.stream().map(Lrc.Line::text).reduce("", String::concat);
+        if (lines == queued) return; // still waiting: don't pile up retries behind a slow request
+        queued = lines;
+        EXEC.execute(() -> {
+            try { scan(lines); }
+            finally { queued = null; }
+        });
+    }
+    private static volatile List<Lrc.Line> queued;
+
+    private static void scan(List<Lrc.Line> lines) {
         // kana means Japanese, so its kanji-only lines are not mistaken for Chinese
-        String lang = has(all, Character.UnicodeScript.HIRAGANA) || has(all, Character.UnicodeScript.KATAKANA) ? "ja" : "zh-CN";
+        String lang = lines.stream().anyMatch(line -> kana(line.text())) ? "ja" : "zh-CN";
         Map<String, List<String>> fresh = new HashMap<>(); // by language
         for (Lrc.Line line : lines) {
             String text = line.text();
             String from = has(text, Character.UnicodeScript.HANGUL) ? "ko"
-                : has(text, Character.UnicodeScript.HIRAGANA) || has(text, Character.UnicodeScript.KATAKANA)
-                    || has(text, Character.UnicodeScript.HAN) ? lang : null;
+                : kana(text) || has(text, Character.UnicodeScript.HAN) ? lang : null;
             if (from != null && ASKED.add(text)) fresh.computeIfAbsent(from, k -> new ArrayList<>()).add(text);
         }
         // lines go together so each is translated with its neighbours as context
         fresh.forEach((from, texts) -> {
             for (int i = 0; i < texts.size(); i += 50) { // DeepL takes 50 at most
-                List<String> part = texts.subList(i, Math.min(texts.size(), i + 50));
-                EXEC.execute(() -> fetch(part, from));
+                fetch(texts.subList(i, Math.min(texts.size(), i + 50)), from);
             }
         });
+    }
+
+    private static boolean kana(String s) {
+        return has(s, Character.UnicodeScript.HIRAGANA) || has(s, Character.UnicodeScript.KATAKANA);
     }
 
     private static boolean has(String s, Character.UnicodeScript script) {
