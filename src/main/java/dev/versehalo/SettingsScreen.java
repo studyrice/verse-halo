@@ -1,5 +1,6 @@
 package dev.versehalo;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.function.*;
@@ -195,7 +196,7 @@ final class SettingsScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
-        if (e.button() != 0) return super.mouseClicked(e, doubleClick);
+        if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(e, doubleClick);
         int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
         if (in(e.x(), e.y(), x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)

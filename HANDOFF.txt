@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.19.0)
+VERSE HALO - notes for the next AI assistant (current version 1.19.1)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -26,10 +26,11 @@ Spotify's Web API was dropped because it needs Premium for the app owner.
 
 BUILD STATUS
 1.14.0 built successfully on the user's PC.
-1.15.0 to 1.19.0: NOT confirmed to build or run. Check this first.
+1.16.0 menu seen running by the user (clicks were broken, fixed in 1.19.1).
 Windows and macOS song detection: never run.
 
 KNOWN LIMITS
+- 26.3 uses SDL: left mouse button is 1. Use InputConstants, never a literal number.
 - Without Spicy word timings, word highlighting and emphasis are estimates.
 - Spicy Lyrics keys are invite only; credits must stay on screen (their terms).
 - Glow and outline draw each word several times and cost FPS.
