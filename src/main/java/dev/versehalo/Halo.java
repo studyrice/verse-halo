@@ -43,6 +43,8 @@ public class Halo implements ClientModInitializer {
     private static Path cfgFile;
     private Vec3 eye, fwd, rgt, up;
     private double focal, unit;
+    private final Map<Long, Double> lifts = new HashMap<>(); // where each line is while gliding up
+    private long lastFrame;
     private boolean openGui;
     private final Map<Long, Anchor> anchors = new HashMap<>();
     private String songId = "";
@@ -65,6 +67,7 @@ public class Halo implements ClientModInitializer {
         boolean outline = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean scatter = true;
+        int emphasis = 1; // 0 off, 1 normal, 2 strong
         int red = 255, green = 110, blue = 200;
         int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
         double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
@@ -96,7 +99,7 @@ public class Halo implements ClientModInitializer {
         // opened here, a frame later, so closing chat does not close it again
         if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
         if (!cfg.on || s == null || mc.player == null) return;
-        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); }
+        if (!s.id().equals(songId)) { songId = s.id(); anchors.clear(); lifts.clear(); }
 
         if (moved) { moved = false; anchors.clear(); }
         card(g, mc, s);
@@ -130,15 +133,23 @@ public class Halo implements ClientModInitializer {
             if (t <= line.end() + 2500) showing.add(line);
         }
         double lift = 0;
+        long frame = System.nanoTime();
+        double glide = Math.min(1, (frame - lastFrame) / 1e9 * 12);
+        lastFrame = frame;
         for (int i = showing.size() - 1; i >= 0; i--) { // newest sits at the anchor, older ones above
             Lrc.Line line = showing.get(i);
             float alpha = Math.min(1f, (t - line.start()) / 250f);
             if (t > line.end()) alpha = 1f - (t - line.end()) / 2500f;
+            alpha = Math.clamp(alpha, 0f, 1f);
+            alpha = alpha * alpha * (3 - 2 * alpha); // ease in and out
             boolean scattered = cfg.follow && cfg.scatter;
             Anchor at = scattered ? scattered(head, look, line)
                 : cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
             if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
-            line(g, mc, new Anchor(at.pos.add(0, lift * unit, 0), at.yaw), line, t, alpha);
+            double shown = lifts.getOrDefault(line.start(), lift);
+            shown += (lift - shown) * glide;
+            lifts.put(line.start(), shown);
+            line(g, mc, new Anchor(at.pos.add(0, shown * unit, 0), at.yaw), line, t, alpha);
         }
     }
 
@@ -287,8 +298,9 @@ public class Halo implements ClientModInitializer {
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
-                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * unit + pop * 0.15 + (1 - alpha) * 0.3, 0);
-                word(g, mc, p, w, fill, (float) (1 + pop * 0.12), alpha);
+                float boost = emphasis(line, t, done, w.length(), total, r == rows.size() - 1 && done + w.length() >= total);
+                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * unit + pop * 0.15 + boost * 0.18 + (1 - alpha) * 0.3, 0);
+                word(g, mc, p, w, fill, (float) (1 + pop * 0.12) + boost * 0.22f, alpha, boost);
                 done += w.length();
                 x += width + mc.font.width(" ");
             }
@@ -303,18 +315,48 @@ public class Halo implements ClientModInitializer {
         }
     }
 
+    /**
+     * How strongly to stress a word right now, for words the singer holds.
+     * With word timings this is measured; with line timings only the last word of a slow line is guessed.
+     */
+    private static float emphasis(Lrc.Line line, long t, int from, int length, int total, boolean last) {
+        if (cfg.emphasis == 0) return 0;
+        long start = -1, end = -1;
+        if (!line.syls().isEmpty()) {
+            int at = 0;
+            for (Lrc.Syl y : line.syls()) {
+                if (at + y.chars() > from && at < from + length) {
+                    if (start < 0) start = y.start();
+                    end = y.end();
+                }
+                at += y.chars();
+            }
+            // held: long in total, and slow for the number of letters
+            if (end - start < 800 || (end - start) / length < 160) return 0;
+        } else {
+            double perLetter = (line.end() - line.start()) / (double) Math.max(1, total);
+            if (!last || perLetter < 220 || perLetter > 600) return 0; // much slower is usually a break
+            double sing = (line.end() - line.start()) * 0.9;
+            start = line.start() + (long) (sing * from / total);
+            end = line.start() + (long) (sing * (from + length) / total);
+        }
+        if (t < start || t > end + 250) return 0;
+        double rise = Math.min(1, (t - start) / 220.0), fall = Math.min(1, (end + 250 - t) / 250.0);
+        return (float) (Math.min(rise, fall) * (cfg.emphasis == 2 ? 1.6 : 1));
+    }
+
     static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White", "Custom"};
     private static final int[] COLORS = {0xB78CFF, 0x1ED760, 0xFF7AB6, 0x5CC8FF, 0xFFC857, 0xFF4D4D, 0x4DFFF0, 0xFF8A33, 0xFFFFFF};
 
     /** Projects a world point to the screen and draws a glowing, filling word there. */
-    private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha) {
+    private void word(GuiGraphicsExtractor g, Minecraft mc, Vec3 p, String w, double fill, float pop, float alpha, float boost) {
         int width = mc.font.width(w);
         Spot spot = push(g, p, pop, width);
         if (spot == null) return;
         int x = -width / 2;
         int cut = (int) Math.round(fill * w.codePointCount(0, w.length()));
         cut = w.offsetByCodePoints(0, cut);
-        if (!cfg.wave && !cfg.chroma) {
+        if (!cfg.wave && !cfg.chroma && boost == 0) {
             if (cut > 0) piece(g, mc, w.substring(0, cut), x, -4, true, alpha, 0);
             if (cut < w.length()) piece(g, mc, w.substring(cut), x + mc.font.width(w.substring(0, cut)), -4, false, alpha, 0);
         } else { // letter by letter
@@ -323,6 +365,10 @@ public class Halo implements ClientModInitializer {
                 int at = x + mc.font.width(w.substring(0, i));
                 double along = spot.x + at * spot.scale;
                 int dy = cfg.wave ? (int) Math.round(Math.sin(now / 180.0 + along / 25.0) * 2) : 0;
+                // a held word ripples upward, letter by letter
+                if (boost > 0) dy -= (int) Math.round(boost * (1 + Math.sin(now / 140.0 - i * 0.7)));
+                if (boost > 0 && i < cut) ring(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, 2,
+                    argb(alpha * 0.12f * boost, color()));
                 piece(g, mc, w.substring(i, w.offsetByCodePoints(i, 1)), at, -4 + dy, i < cut, alpha,
                     (float) (now % 4000 / 4000.0 + along / 600.0));
             }

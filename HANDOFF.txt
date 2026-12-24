@@ -1,0 +1,47 @@
+VERSE HALO - notes for the next AI assistant (current version 1.17.0)
+
+WHAT IT IS
+Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
+The original project also listed 26.4.1; later changes have only been aimed at 26.3.
+
+USER SETUP
+Artix Linux (no systemd), Prism Launcher style instance, JDK 25 in ~/jdk25.
+Repo folder ~/Downloads/verse-halo-1.4.0 (the old name is fine), GitHub studyrice/verse-halo.
+~/Downloads/publish.sh unzips the newest verse-halo-X.Y.Z.zip into the repo, builds,
+commits, pushes and makes a release. The user wants GitHub updated with every version,
+and prefers short, simple steps.
+
+FILES (src/main/java/dev/versehalo)
+Halo.java           drawing, song card, emphasis, config, /halo commands
+Spotify.java        song detection, LRCLIB, Spicy Lyrics API, cover art
+SettingsScreen.java custom sidebar menu, Spicy key import from clipboard
+EditScreen.java     drag to move card and lyrics, scroll to resize
+Translate.java      English under Korean/Japanese/Chinese (MyMemory)
+Lrc.java            LRC parsing, line and syllable records
+resources/versehalo smtc.ps1 (Windows helper), mac.js (macOS helper)
+
+HOW SONGS ARE DETECTED
+Linux: playerctl. Windows: System Media Transport Controls. macOS: AppleScript (JXA).
+Spotify's Web API was dropped because it needs Premium for the app owner.
+
+BUILD STATUS
+1.14.0 built successfully on the user's PC.
+1.15.0, 1.16.0 and 1.17.0: NOT confirmed to build or run. Check this first.
+Windows and macOS song detection: never run.
+
+KNOWN LIMITS
+- Without Spicy word timings, word highlighting and emphasis are estimates.
+- Spicy Lyrics keys are invite only; credits must stay on screen (their terms).
+- Glow and outline draw each word several times and cost FPS.
+- Keep API keys and tokens out of the repo.
+
+THE USER'S RULES AND PREFERENCES (follow these)
+- Update GitHub with every new version. If you can't push, give the command to do it
+  (bash ~/Downloads/publish.sh).
+- The user likes one-command scripts over long steps.
+- Performance matters. Don't waste work every frame or leave unused code.
+- Lyrics must be easy to read, but no obvious box behind them. A real glow is a soft
+  halo, not a solid highlight.
+- Song card layout: cover art on top, title beneath it, artist beneath the title.
+- Korean, Japanese and Chinese lines get a subtle translation underneath.
+- Keep settings easy to find in the in-game menu, styled like a sidebar config panel.

@@ -64,7 +64,8 @@ final class SettingsScreen extends Screen {
                 toggle("Text shadow", () -> c.shadow, () -> c.shadow = !c.shadow),
                 cycle("Backdrop", new String[] {"Off", "Light", "Dark"}, () -> c.shade, v -> c.shade = v),
                 toggle("Wavy", () -> c.wave, () -> c.wave = !c.wave),
-                toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce));
+                toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce),
+                cycle("Emphasis on held words", new String[] {"Off", "Normal", "Strong"}, () -> c.emphasis, v -> c.emphasis = v));
             case 3 -> List.of(
                 cycle("Position", new String[] {"Front", "Behind", "Left", "Right", "Above"}, () -> c.position, v -> c.position = v),
                 slider("Distance", 2, 20, 1, () -> c.distance, v -> c.distance = v),
@@ -148,6 +149,7 @@ final class SettingsScreen extends Screen {
             int ty = y + 34 + i * 20;
             if (i == tab) box(g, x + 6, ty, SIDE_W - 12, 18, ACCENT);
             else if (in(mx, my, x + 6, ty, SIDE_W - 12, 18)) box(g, x + 6, ty, SIDE_W - 12, 18, HOVER);
+            if (i == tab) g.fill(x + 2, ty + 4, x + 4, ty + 14, TEXT);
             label(g, TABS[i], x + 13, ty + 5, i == tab ? TEXT : MUTED);
         }
         label(g, TABS[tab], cx + 2, y + 12, TEXT);
