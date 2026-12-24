@@ -57,7 +57,8 @@ public class Halo implements ClientModInitializer {
     private static final Map<String, Layout> WRAPS = new HashMap<>();
     private static final Map<String, Glyphs> GLYPHS = new HashMap<>();
     private static java.lang.reflect.Method cameraMethod, fovMethod;
-    private int[] artSeen, uploaded;
+    private int[] artSeen, uploaded, accentArt;
+    private static int accent = -1; // the cover's strongest color, or -1 if it has none
     private static final Identifier COVER = Identifier.fromNamespaceAndPath("versehalo", "cover");
     private static final int BLOCKS = 24; // detail of the pixel style
     private final List<int[]> artRects = new ArrayList<>();
@@ -80,6 +81,7 @@ public class Halo implements ClientModInitializer {
         int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
+        boolean albumColor = true, flyIn = true, sparks = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
@@ -125,6 +127,7 @@ public class Halo implements ClientModInitializer {
         }
 
         if (moved) { moved = false; anchors.clear(); }
+        if (s.art() != accentArt) { accentArt = s.art(); accent = accentArt == null ? -1 : accent(accentArt); }
         card(g, mc, s);
         if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
         double fov = fov(mc);
@@ -284,7 +287,7 @@ public class Halo implements ClientModInitializer {
 
     private static void timeBar(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s, int x, int y, int w, int text) {
         long now = Math.clamp(s.now(), 0, s.duration());
-        int done = (int) (w * now / s.duration()), color = 0xFF000000 | palette(cfg.barColor);
+        int done = (int) (w * now / s.duration()), color = 0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor));
         g.fill(x, y, x + w, y + 3, 0x60FFFFFF);
         g.fill(x, y, x + done, y + 3, color);
         g.fill(x + done - 1, y - 1, x + done + 2, y + 4, color); // handle
@@ -369,7 +372,7 @@ public class Halo implements ClientModInitializer {
         List<Row> rows = layout.rows();
 
         // ponytail: LRCLIB only times lines, so words are estimated by length
-        int total = layout.letters(), done = 0;
+        int total = layout.letters(), done = 0, index = 0;
         double sung = Math.min(1, (t - line.start()) / Math.max(1.0, (line.end() - line.start()) * 0.9)) * total;
         if (!line.syls().isEmpty()) { // real word timings
             sung = 0;
@@ -386,8 +389,14 @@ public class Halo implements ClientModInitializer {
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
                 float boost = emphasis(line, t, done, w.length(), total, r == rows.size() - 1 && done + w.length() >= total);
-                Vec3 p = a.raised(-r * rowPitch() * unit + pop * 0.15 + boost * 0.18 + (1 - alpha) * 0.3).add(right.scale(mid));
-                word(g, mc, p, w, fill, (float) (1 + pop * 0.12) + boost * 0.22f, alpha, boost);
+                float in = cfg.flyIn ? Math.clamp((t - line.start() - Math.min(index++ * 45, 400)) / 250f, 0f, 1f) : 1;
+                float landed = overshoot(in);
+                if (alpha * in >= 0.01f) {
+                    Vec3 p = a.raised(-r * rowPitch() * unit + pop * 0.15 + boost * 0.18 + (1 - alpha) * 0.3
+                        - (1 - landed) * 6 * unit).add(right.scale(mid));
+                    float grow = ((float) (1 + pop * 0.12) + boost * 0.22f) * (0.6f + 0.4f * landed);
+                    word(g, mc, p, w, fill, grow, alpha * in, boost);
+                }
                 done += w.length();
                 x += width + mc.font.width(" ");
             }
@@ -400,6 +409,12 @@ public class Halo implements ClientModInitializer {
                 y -= 9 * unit;
             }
         }
+    }
+
+    /** Eases from 0 to 1, going a little past before settling. */
+    private static float overshoot(float x) {
+        float d = x - 1;
+        return 1 + 2.7f * d * d * d + 1.7f * d * d;
     }
 
     /**
@@ -432,7 +447,7 @@ public class Halo implements ClientModInitializer {
         return (float) (Math.min(rise, fall) * (cfg.emphasis == 2 ? 1.6 : 1));
     }
 
-    static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White", "Custom"};
+    static final String[] COLOR_NAMES = {"Purple", "Green", "Pink", "Blue", "Gold", "Red", "Cyan", "Orange", "White", "Custom"}; // Custom must stay right after the presets
     private static final int[] COLORS = {0xB78CFF, 0x1ED760, 0xFF7AB6, 0x5CC8FF, 0xFFC857, 0xFF4D4D, 0x4DFFF0, 0xFF8A33, 0xFFFFFF};
 
     static final String[] BACK_NAMES = java.util.stream.Stream.concat(
@@ -469,11 +484,44 @@ public class Halo implements ClientModInitializer {
                 piece(g, mc, letters[i], left, -4 + dy, i < cut, alpha, (float) (now % 4000 / 4000.0 + along / 600.0));
             }
         }
+        if (cfg.sparks && fill > 0 && fill < 1) sparks(g, x, width, (float) fill, alpha, w.hashCode());
         g.pose().popMatrix();
     }
 
-    /** The chosen colour; the entry after the presets is the custom one. */
-    static int color() { return palette(cfg.color); }
+    /** Eight pixels that rise off the word being sung and fade. Nothing is stored between frames. */
+    private static void sparks(GuiGraphicsExtractor g, int x, int width, float fill, float alpha, int seed) {
+        for (int i = 0; i < 8; i++) {
+            int random = (seed + i) * 0x9E3779B9 >>> 8;
+            int px = x + width * (2 * i + 1) / 16 + Math.round((random % 9 - 4) * fill * 2);
+            int py = -4 - Math.round(fill * (5 + random % 8));
+            g.fill(px, py, px + 1, py + 1, argb(alpha * (1 - fill), i % 2 == 0 ? 0xFFFFFF : color()));
+        }
+    }
+
+    /** The lyric colour: the cover's if asked for and it has one, else the chosen one. */
+    static int color() { return fromAlbum() ? accent : palette(cfg.color); }
+
+    private static boolean fromAlbum() { return cfg.albumColor && accent >= 0; }
+
+    /** The most vivid common hue of the cover, brightened so it reads well. -1 for a black and white cover. */
+    static int accent(int[] art) {
+        float[] weight = new float[12], x = new float[12], y = new float[12], sat = new float[12], hsb = new float[3];
+        int best = 0, samples = 0;
+        for (int i = 0; i < art.length; i += 7, samples++) {
+            java.awt.Color.RGBtoHSB(art[i] >> 16 & 255, art[i] >> 8 & 255, art[i] & 255, hsb);
+            float w = hsb[1] * hsb[2];
+            if (hsb[1] < 0.25f || hsb[2] < 0.2f) continue; // grey or nearly black
+            int bucket = (int) (hsb[0] * 12) % 12;
+            weight[bucket] += w;
+            x[bucket] += w * (float) Math.cos(hsb[0] * 2 * Math.PI);
+            y[bucket] += w * (float) Math.sin(hsb[0] * 2 * Math.PI);
+            sat[bucket] += w * hsb[1];
+            if (weight[bucket] > weight[best]) best = bucket;
+        }
+        if (weight[best] < samples * 0.01f) return -1;
+        float hue = (float) (Math.atan2(y[best], x[best]) / (2 * Math.PI));
+        return java.awt.Color.HSBtoRGB(hue, Math.clamp(sat[best] / weight[best], 0.45f, 0.8f), 1f) & 0xFFFFFF;
+    }
 
     static int palette(int index) {
         int i = Math.floorMod(index, COLOR_NAMES.length);
@@ -495,7 +543,7 @@ public class Halo implements ClientModInitializer {
         float glow = level == 0 ? 0 : alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f) * (1 - edge);
         if (glow + edge > 0) ring(g, mc, text, x, y, 1, argb(glow + edge, shade(color, glow / (glow + edge))));
         int pale = (color >> 1 & 0x7F7F7F) + 0x7F7F7F; // halfway to white
-        g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
+        g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : fromAlbum() || Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
     }
 
     private static int shade(int rgb, float k) {

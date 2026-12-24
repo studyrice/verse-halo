@@ -54,7 +54,8 @@ final class SettingsScreen extends Screen {
                 toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
                 slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
             case 1 -> List.of(
-                cycle("Color", Halo.COLOR_NAMES, () -> c.color, v -> c.color = v),
+                toggle("Album colors", () -> c.albumColor, () -> c.albumColor = !c.albumColor),
+                cycle("Color", Halo.COLOR_NAMES, () -> c.color, v -> { c.color = v; c.albumColor = false; }),
                 toggle("Color the text", () -> c.tint, () -> c.tint = !c.tint),
                 toggle("Chroma", () -> c.chroma, () -> c.chroma = !c.chroma),
                 slider("Red", 0, 255, 1, () -> c.red, v -> { c.red = v; custom(); }),
@@ -68,13 +69,15 @@ final class SettingsScreen extends Screen {
                 cycle("Backdrop", new String[] {"Off", "Light", "Dark"}, () -> c.shade, v -> c.shade = v),
                 toggle("Wavy", () -> c.wave, () -> c.wave = !c.wave),
                 toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce),
+                toggle("Fly-in words", () -> c.flyIn, () -> c.flyIn = !c.flyIn),
+                toggle("Sparks", () -> c.sparks, () -> c.sparks = !c.sparks),
                 cycle("Emphasis on held words", new String[] {"Off", "Normal", "Strong"}, () -> c.emphasis, v -> c.emphasis = v));
             case 3 -> List.of(
                 cycle("Line placement", new String[] {"Set side", "Scattered", "Where you look"}, () -> c.placement, v -> c.placement = v),
                 cycle("Position", new String[] {"Front", "Behind", "Left", "Right", "Above"}, () -> c.position, v -> c.position = v),
                 slider("Distance", 2, 20, 1, () -> c.distance, v -> c.distance = v),
                 slider("Height", -3, 6, 1, () -> c.height, v -> c.height = v),
-                slider("Size %", 50, 200, 5, () -> c.size, v -> c.size = v),
+                slider("Lyric size %", 50, 400, 5, () -> c.size, v -> c.size = v),
                 slider("Line spacing", 0, 32, 1, () -> c.spacing, v -> c.spacing = v),
                 button("Move on screen", () -> c.shiftX != 0 || c.shiftY != 0 ? "Moved" : "Open",
                     () -> { onClose(); Halo.openEdit = true; }),
@@ -84,7 +87,7 @@ final class SettingsScreen extends Screen {
                 toggle("Horizontal layout", () -> c.wide, () -> c.wide = !c.wide),
                 toggle("Time bar", () -> c.timeBar, () -> c.timeBar = !c.timeBar),
                 cycle("Text color", Halo.COLOR_NAMES, () -> c.cardText, v -> c.cardText = v),
-                cycle("Time bar color", Halo.COLOR_NAMES, () -> c.barColor, v -> c.barColor = v),
+                cycle("Time bar color", Halo.COLOR_NAMES, () -> c.barColor, v -> { c.barColor = v; c.albumColor = false; }),
                 toggle("Background box", () -> c.cardBack, () -> c.cardBack = !c.cardBack),
                 cycle("Background color", Halo.BACK_NAMES, () -> c.backColor, v -> c.backColor = v),
                 slider("Background opacity %", 5, 100, 5, () -> c.backAlpha, v -> c.backAlpha = v),
@@ -185,6 +188,7 @@ final class SettingsScreen extends Screen {
         Halo.cfg.color = Halo.COLOR_NAMES.length - 1;
         Halo.cfg.tint = true;
         Halo.cfg.chroma = false;
+        Halo.cfg.albumColor = false;
     }
 
     private int left() { return ((int) (width / zoom) - W) / 2; }

@@ -53,7 +53,7 @@ final class EditScreen extends Screen {
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
         int step = vertical > 0 ? 10 : -10;
         if (Halo.overCard(x, y)) Halo.cfg.cardScale = Math.clamp(Halo.cfg.cardScale + step, 40, 250);
-        else Halo.cfg.size = Math.clamp(Halo.cfg.size + step, 50, 200);
+        else Halo.cfg.size = Math.clamp(Halo.cfg.size + step, 50, 400);
         return true;
     }
 
