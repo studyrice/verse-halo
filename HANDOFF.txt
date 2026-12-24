@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.21.0)
+VERSE HALO - notes for the next AI assistant (current version 1.21.1)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.

@@ -49,7 +49,6 @@ final class SettingsScreen extends Screen {
                 toggle("Lyrics", () -> c.on, () -> c.on = !c.on),
                 toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
                 toggle("Follow view", () -> c.follow, () -> c.follow = !c.follow),
-                cycle("Line placement", new String[] {"Set side", "Scattered", "Where you look"}, () -> c.placement, v -> c.placement = v),
                 toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
                 slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
             case 1 -> List.of(
@@ -69,6 +68,7 @@ final class SettingsScreen extends Screen {
                 toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce),
                 cycle("Emphasis on held words", new String[] {"Off", "Normal", "Strong"}, () -> c.emphasis, v -> c.emphasis = v));
             case 3 -> List.of(
+                cycle("Line placement", new String[] {"Set side", "Scattered", "Where you look"}, () -> c.placement, v -> c.placement = v),
                 cycle("Position", new String[] {"Front", "Behind", "Left", "Right", "Above"}, () -> c.position, v -> c.position = v),
                 slider("Distance", 2, 20, 1, () -> c.distance, v -> c.distance = v),
                 slider("Height", -3, 6, 1, () -> c.height, v -> c.height = v),
