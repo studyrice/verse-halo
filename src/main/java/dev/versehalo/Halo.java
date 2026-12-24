@@ -65,6 +65,7 @@ public class Halo implements ClientModInitializer {
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
         int shade = 0;
+        boolean scatter = true;
         int red = 255, green = 110, blue = 200; // 0 off, 1 light, 2 dark
         int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
         double cardX = -1, cardY = -1, shiftX = 0, shiftY = 0;
@@ -133,8 +134,10 @@ public class Halo implements ClientModInitializer {
             Lrc.Line line = showing.get(i);
             float alpha = Math.min(1f, (t - line.start()) / 250f);
             if (t > line.end()) alpha = 1f - (t - line.end()) / 2500f;
-            Anchor at = cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
-            if (i < showing.size() - 1) lift += height(line) + cfg.spacing;
+            boolean scattered = cfg.follow && cfg.scatter;
+            Anchor at = scattered ? scattered(head, look, line)
+                : cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
+            if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
             line(g, mc, new Anchor(at.pos.add(0, lift * PIXEL * cfg.size / 100.0, 0), at.yaw), line, t, alpha);
         }
     }
@@ -145,6 +148,15 @@ public class Halo implements ClientModInitializer {
         int h = layout(line.text()).size() * rowPitch();
         String english = cfg.translate ? Translate.get(line.text()) : null;
         return english == null ? h : h + layout(english).size() * 9;
+    }
+
+    /** A random spot for each line, fixed for that line, that travels with you and your view. */
+    private Anchor scattered(Vec3 head, double look, Lrc.Line line) {
+        Random random = new Random((songId + line.start()).hashCode() * 0x9E3779B97F4A7C15L);
+        double side = (random.nextDouble() - 0.5) * 1.4; // up to 40 degrees left or right
+        double rise = random.nextDouble() * 3 - 1.2;
+        Anchor a = anchor(head, look + side);
+        return new Anchor(a.pos.add(0, rise, 0), a.yaw);
     }
 
     private Anchor anchor(Vec3 head, double yaw) {

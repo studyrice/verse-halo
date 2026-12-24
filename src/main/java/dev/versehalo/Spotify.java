@@ -7,9 +7,8 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.*;
 
-/** Reads the current song from a media player on this PC through playerctl (MPRIS). */
+/** Reads the current song from a media player on this PC on Linux, Windows or macOS. */
 final class Spotify {
     record Song(String id, String title, String artist, long progress, long at, boolean playing, List<Lrc.Line> lines, String credit, int[] art) {
         long now() { return progress + (playing ? System.currentTimeMillis() - at : 0); }
@@ -21,41 +20,89 @@ final class Spotify {
     private static Path keyFile;
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
-    private static final ScheduledExecutorService EXEC = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "versehalo"); t.setDaemon(true); return t;
-    });
+    private static volatile Process helper;
 
     static void start(Path spicyKey) {
         keyFile = spicyKey;
-        EXEC.scheduleWithFixedDelay(Spotify::poll, 1, 1, TimeUnit.SECONDS);
+        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        Runnable source = os.startsWith("windows") || os.startsWith("mac") ? () -> run(os.startsWith("mac")) : Spotify::linux;
+        Thread t = new Thread(source, "versehalo"); t.setDaemon(true); t.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (helper != null) helper.destroy(); }));
     }
 
     private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
 
-    private static void poll() {
-        try {
-            long at = System.currentTimeMillis();
-            // prefers the Spotify app, falls back to any other player (e.g. a browser)
-            Process p = new ProcessBuilder("playerctl", "--player=spotify,%any", "metadata", "--format",
-                "{{status}}\n{{position}}\n{{mpris:length}}\n{{mpris:trackid}}\n{{mpris:artUrl}}\n{{artist}}\n{{title}}").start();
-            if (!p.waitFor(2, TimeUnit.SECONDS)) { p.destroyForcibly(); status = "playerctl timed out"; return; }
-            String[] s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\n", 7);
-            if (p.exitValue() != 0 || s.length < 7 || s[6].isBlank()) { song = null; status = "No player found"; return; }
+    /** Runs the PowerShell helper and reads it line by line, restarting it if it stops. */
+    private static void run(boolean mac) {
+        while (true) {
+            try {
+                Path script = Files.createTempFile("versehalo", mac ? ".js" : ".ps1");
+                script.toFile().deleteOnExit();
+                try (var in = Spotify.class.getResourceAsStream(mac ? "/versehalo/mac.js" : "/versehalo/smtc.ps1")) {
+                    Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
+                }
+                String[] command = mac ? new String[] {"/usr/bin/osascript", "-l", "JavaScript", script.toString()}
+                    : new String[] {"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString()};
+                helper = new ProcessBuilder(command)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                try (var reader = helper.inputReader(StandardCharsets.UTF_8)) {
+                    for (String line; (line = reader.readLine()) != null; ) update(line);
+                }
+                if (!status.startsWith("Error")) status = "Error: media helper stopped";
+            } catch (Exception e) { status = "Error: " + e.getMessage(); }
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
+    }
 
-            String title = s[6].strip(), artist = s[5].strip();
-            long progress = micros(s[1]) / 1000, seconds = micros(s[2]) / 1_000_000;
-            boolean playing = s[0].equals("Playing");
+    private static void update(String json) {
+        try {
+            JsonObject j = JsonParser.parseString(json).getAsJsonObject();
+            if (j.has("error")) { status = "Error: " + j.get("error").getAsString(); return; }
+            String title = j.get("title").getAsString().strip();
+            if (title.isEmpty()) { song = null; status = "No player found"; return; }
+            String artist = j.get("artist").getAsString().strip();
+            long seconds = j.get("duration").getAsLong();
             String id = title + "|" + artist + "|" + seconds;
 
             Song old = song;
-            Lyrics found = old != null && old.id.equals(id) ? new Lyrics(old.lines, old.credit)
-                : find(s[3].strip(), title, artist, seconds);
-            List<Lrc.Line> lines = found.lines;
-            int[] art = old != null && old.id.equals(id) && old.art != null ? old.art : cover(s[4].strip());
-            song = new Song(id, title, artist, progress, at, playing, lines, found.credit, art);
-            status = lines.isEmpty() ? "No synced lyrics for this song" : "Connected";
-        } catch (IOException e) { status = "Error: " + e.getMessage(); }
-        catch (Exception e) { status = "Error: " + e; }
+            boolean same = old != null && old.id.equals(id);
+            int[] art = same ? old.art : null;
+            if (j.has("art")) art = cover(Base64.getDecoder().decode(j.get("art").getAsString()));
+            else if (art == null && j.has("artUrl")) art = download(j.get("artUrl").getAsString());
+            Lyrics found = same ? new Lyrics(old.lines, old.credit) : find(j.has("trackId") ? j.get("trackId").getAsString() : "", title, artist, seconds);
+            song = new Song(id, title, artist, j.get("position").getAsLong(), j.get("at").getAsLong(),
+                j.get("playing").getAsBoolean(), found.lines, found.credit, art);
+            status = found.lines.isEmpty() ? "No synced lyrics for this song" : "Connected";
+        } catch (Exception e) { status = "Error: " + e; }
+    }
+
+    /** Linux: asks playerctl once a second. */
+    private static void linux() {
+        while (true) {
+            try {
+                Thread.sleep(1000);
+                long at = System.currentTimeMillis();
+                // prefers the Spotify app, falls back to any other player (e.g. a browser)
+                Process p = new ProcessBuilder("playerctl", "--player=spotify,%any", "metadata", "--format",
+                    "{{status}}\n{{position}}\n{{mpris:length}}\n{{mpris:trackid}}\n{{mpris:artUrl}}\n{{artist}}\n{{title}}").start();
+                if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly(); status = "playerctl timed out"; continue; }
+                String[] s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\n", 7);
+                JsonObject j = new JsonObject();
+                boolean found = p.exitValue() == 0 && s.length == 7;
+                j.addProperty("title", found ? s[6] : "");
+                if (found) {
+                    j.addProperty("artist", s[5]);
+                    j.addProperty("playing", s[0].equals("Playing"));
+                    j.addProperty("position", micros(s[1]) / 1000);
+                    j.addProperty("duration", micros(s[2]) / 1_000_000);
+                    j.addProperty("trackId", s[3].strip());
+                    j.addProperty("artUrl", s[4].strip());
+                    j.addProperty("at", at);
+                }
+                update(j.toString());
+            } catch (InterruptedException e) { return; }
+            catch (Exception e) { status = "Error: " + e.getMessage(); }
+        }
     }
 
     private static long micros(String s) {
@@ -94,20 +141,24 @@ final class Spotify {
         return 0xFF000000 | r / n << 16 | g / n << 8 | b / n;
     }
 
-    private static int[] cover(String url) {
+    private static int[] download(String url) {
         try {
             var c = URI.create(url).toURL().openConnection();
             c.setConnectTimeout(3000);
             c.setReadTimeout(3000);
-            try (var in = c.getInputStream()) {
-                var img = javax.imageio.ImageIO.read(in);
-                int[] px = new int[ART * ART];
-                for (int y = 0; y < ART; y++)
-                    for (int x = 0; x < ART; x++)
-                        px[y * ART + x] = average(img, x, y);
-                return px;
-            }
+            try (var in = c.getInputStream()) { return cover(in.readAllBytes()); }
         } catch (Exception e) { return null; } // no art: just the title
+    }
+
+    private static int[] cover(byte[] bytes) {
+        try {
+            var img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+            int[] px = new int[ART * ART];
+            for (int y = 0; y < ART; y++)
+                for (int x = 0; x < ART; x++)
+                    px[y * ART + x] = average(img, x, y);
+            return px;
+        } catch (Exception e) { return null; }
     }
 
     /** Spicy Lyrics if a key is saved, otherwise (or if it has nothing) LRCLIB. */

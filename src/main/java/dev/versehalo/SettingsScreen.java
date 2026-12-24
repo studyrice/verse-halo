@@ -26,6 +26,7 @@ final class SettingsScreen extends Screen {
         button(() -> "Lyrics: " + onOff(c.on), () -> c.on = !c.on);
         button(() -> "Translation: " + onOff(c.translate), () -> c.translate = !c.translate);
         button(() -> "Follow view: " + onOff(c.follow), () -> c.follow = !c.follow);
+        button(() -> "Random spots: " + onOff(c.scatter), () -> c.scatter = !c.scatter);
         button(() -> "Position: " + PLACES[Math.floorMod(c.position, 5)], () -> c.position = Math.floorMod(c.position + 1, 5));
         button(() -> c.shiftX != 0 || c.shiftY != 0 ? "Move on screen (moved!)" : "Move on screen", () -> { onClose(); Halo.openEdit = true; });
         button(() -> "Reset lyric position", () -> { c.shiftX = c.shiftY = 0; c.height = 1; rebuildWidgets(); });
@@ -44,7 +45,7 @@ final class SettingsScreen extends Screen {
         button(() -> "Cover quality: " + (c.hdCover ? "HD" : "Pixel"), () -> c.hdCover = !c.hdCover);
         button(() -> "Card corner: " + CORNERS[Math.floorMod(c.corner, 4)], () -> { c.corner = Math.floorMod(c.corner + 1, 4); c.cardX = c.cardY = -1; });
         button(() -> "Hide when zoomed: " + onOff(c.hideZoom), () -> c.hideZoom = !c.hideZoom);
-        cell = 21; // sliders start on a new row
+        cell = 24; // sliders start on a new row
         // sliders: lowest, highest, step
         slider(v -> "Size: " + v + "%", 50, 200, 5, c.size, v -> c.size = v);
         slider(v -> "Distance: " + v, 2, 20, 1, c.distance, v -> c.distance = v);
@@ -79,7 +80,7 @@ final class SettingsScreen extends Screen {
 
     private int cellX() { return width / 2 - 199 + (cell % 3) * 134; }
 
-    private int cellY() { return Math.max(2, height / 2 - 120) + (cell / 3) * 21; }
+    private int cellY() { return Math.max(2, height / 2 - 130) + (cell / 3) * 21; }
 
     private Button button(Supplier<String> label, Runnable click) {
         Button button = Button.builder(Component.literal(label.get()), b -> {

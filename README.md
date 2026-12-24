@@ -9,8 +9,10 @@ Or with JDK 25 installed: ./gradlew build for 26.3  (jar appears in build/libs; 
 Install Fabric Loader for your version, then put the jar and Fabric API in your mods folder.
 
 ## Music
-Linux only. Install playerctl and play a song in Spotify on the same computer. No login or Premium API app needed.
-Settings: /halo gui
-Also: /halo toggle, /halo status
+One jar for all three systems. No login or Spotify developer app needed.
+- Linux: install playerctl.
+- Windows 10/11: nothing extra to install.
+- macOS: works with the Spotify and Music apps. Allow the Automation prompt.
 
-Spicy Lyrics (optional, needs an invite from hi@spicylyrics.org): put your secret key in config/versehalo-spicy.txt. Without it, lyrics come from LRCLIB.
+Settings: /halo gui. Also: /halo toggle, /halo status.
+Spicy Lyrics (optional, needs an invite): put your secret key in config/versehalo-spicy.txt.
