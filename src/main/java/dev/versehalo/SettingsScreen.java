@@ -49,7 +49,7 @@ final class SettingsScreen extends Screen {
                 toggle("Lyrics", () -> c.on, () -> c.on = !c.on),
                 toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
                 toggle("Follow view", () -> c.follow, () -> c.follow = !c.follow),
-                toggle("Random spots when following", () -> c.scatter, () -> c.scatter = !c.scatter),
+                cycle("Line placement", new String[] {"Set side", "Scattered", "Where you look"}, () -> c.placement, v -> c.placement = v),
                 toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
                 slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
             case 1 -> List.of(

@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.20.0)
+VERSE HALO - notes for the next AI assistant (current version 1.21.0)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -28,7 +28,9 @@ BUILD STATUS
 1.14.0 built successfully on the user's PC.
 1.16.0 menu seen running by the user (clicks were broken, fixed in 1.19.1).
 1.20.0 (time bar, card options, settings scrolling): not yet built with Gradle or seen in game.
-Windows and macOS song detection: never run.
+1.21.0 (line placement): not yet built with Gradle or seen in game.
+Windows song detection: reported second-hand as not showing lyrics; cause unknown.
+macOS song detection: never run.
 
 KNOWN LIMITS
 - 26.3 uses SDL: left mouse button is 1. Use InputConstants, never a literal number.

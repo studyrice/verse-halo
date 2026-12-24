@@ -57,7 +57,11 @@ public class Halo implements ClientModInitializer {
     private static final int BLOCKS = 24; // detail of the pixel style
     private final List<int[]> artRects = new ArrayList<>();
 
-    private record Anchor(Vec3 pos, double yaw) {}
+    /** Where a line sits, and which way its rows stack. */
+    private record Anchor(Vec3 pos, Vec3 up) {
+        Vec3 raised(double blocks) { return pos.add(up.scale(blocks)); }
+    }
+    private static final Vec3 UPRIGHT = new Vec3(0, 1, 0);
 
     static final class Config {
         boolean on = true, card = true, follow = false;
@@ -68,7 +72,7 @@ public class Halo implements ClientModInitializer {
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
-        boolean scatter = true;
+        int placement = 0; // 0 set side, 1 scattered, 2 where you look
         int emphasis = 1; // 0 off, 1 normal, 2 strong
         int red = 255, green = 110, blue = 200;
         int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
@@ -144,14 +148,14 @@ public class Halo implements ClientModInitializer {
             if (t > line.end()) alpha = 1f - (t - line.end()) / 2500f;
             alpha = Math.clamp(alpha, 0f, 1f);
             alpha = alpha * alpha * (3 - 2 * alpha); // ease in and out
-            boolean scattered = cfg.follow && cfg.scatter;
-            Anchor at = scattered ? scattered(head, look, line)
-                : cfg.follow ? anchor(head, look) : anchors.computeIfAbsent(line.start(), k -> anchor(head, look));
+            boolean scattered = cfg.placement == 1;
+            Anchor at = cfg.follow ? place(head, look, line)
+                : anchors.computeIfAbsent(line.start(), k -> place(head, look, line));
             if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
             double shown = lifts.getOrDefault(line.start(), lift);
             shown += (lift - shown) * glide;
             lifts.put(line.start(), shown);
-            line(g, mc, new Anchor(at.pos.add(0, shown * unit, 0), at.yaw), line, t, alpha);
+            line(g, mc, new Anchor(at.raised(shown * unit), at.up), line, t, alpha);
         }
     }
 
@@ -163,13 +167,25 @@ public class Halo implements ClientModInitializer {
         return english == null ? h : h + layout(english).size() * 9;
     }
 
-    /** A random spot for each line, fixed for that line, that travels with you and your view. */
+    /** Where a line goes right now. It stays there, or with follow view on is worked out again every frame. */
+    private Anchor place(Vec3 head, double look, Lrc.Line line) {
+        return switch (Math.floorMod(cfg.placement, 3)) {
+            case 1 -> scattered(head, look, line);
+            case 2 -> { // on the crosshair, with a wrapped line centred on it
+                Anchor aim = new Anchor(head.add(fwd.scale(cfg.distance)), up);
+                yield new Anchor(aim.raised((height(line) - rowPitch()) / 2.0 * unit), up);
+            }
+            default -> anchor(head, look);
+        };
+    }
+
+    /** A random spot for each line, the same one every time for that line, around where you face. */
     private Anchor scattered(Vec3 head, double look, Lrc.Line line) {
         Random random = new Random((songId + line.start()).hashCode() * 0x9E3779B97F4A7C15L);
         double side = (random.nextDouble() - 0.5) * 1.4; // up to 40 degrees left or right
         double rise = random.nextDouble() * 3 - 1.2;
         Anchor a = anchor(head, look + side);
-        return new Anchor(a.pos.add(0, rise, 0), a.yaw);
+        return new Anchor(a.pos.add(0, rise, 0), UPRIGHT);
     }
 
     private Anchor anchor(Vec3 head, double yaw) {
@@ -177,7 +193,7 @@ public class Halo implements ClientModInitializer {
         double turn = yaw + new double[] {0, Math.PI, -Math.PI / 2, Math.PI / 2, 0}[Math.floorMod(cfg.position, 5)];
         boolean above = Math.floorMod(cfg.position, 5) == 4;
         double far = above ? 0 : cfg.distance;
-        return new Anchor(head.add(-Math.sin(turn) * far, cfg.height + (above ? 2 : 0), Math.cos(turn) * far), turn);
+        return new Anchor(head.add(-Math.sin(turn) * far, cfg.height + (above ? 2 : 0), Math.cos(turn) * far), UPRIGHT);
     }
 
     private void card(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s) {
@@ -328,14 +344,14 @@ public class Halo implements ClientModInitializer {
         Vec3 right = away.lengthSqr() < 0.25 ? rgt : new Vec3(-away.z, 0, away.x).normalize();
         for (int r = 0; r < rows.size(); r++) {
             double x = -mc.font.width(String.join(" ", rows.get(r))) / 2.0;
-            backdrop(g, a.pos.add(0, -r * rowPitch() * unit + (1 - alpha) * 0.3, 0), (int) (-x * 2), alpha);
+            backdrop(g, a.raised(-r * rowPitch() * unit + (1 - alpha) * 0.3), (int) (-x * 2), alpha);
             for (String w : rows.get(r)) {
                 int width = mc.font.width(w);
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
                 float boost = emphasis(line, t, done, w.length(), total, r == rows.size() - 1 && done + w.length() >= total);
-                Vec3 p = a.pos.add(right.scale(mid)).add(0, -r * rowPitch() * unit + pop * 0.15 + boost * 0.18 + (1 - alpha) * 0.3, 0);
+                Vec3 p = a.raised(-r * rowPitch() * unit + pop * 0.15 + boost * 0.18 + (1 - alpha) * 0.3).add(right.scale(mid));
                 word(g, mc, p, w, fill, (float) (1 + pop * 0.12) + boost * 0.22f, alpha, boost);
                 done += w.length();
                 x += width + mc.font.width(" ");
@@ -345,7 +361,7 @@ public class Halo implements ClientModInitializer {
         if (english != null) {
             double y = -rows.size() * rowPitch() * unit;
             for (String[] row : layout(english)) {
-                subtitle(g, mc, a.pos.add(0, y + (1 - alpha) * 0.3, 0), String.join(" ", row), alpha);
+                subtitle(g, mc, a.raised(y + (1 - alpha) * 0.3), String.join(" ", row), alpha);
                 y -= 9 * unit;
             }
         }
