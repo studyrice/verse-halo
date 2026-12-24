@@ -3,10 +3,10 @@
 <img src="src/main/resources/assets/versehalo/icon.png" width="128" alt="Verse Halo icon">
 
 A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
-Current version: 1.25.0.
+Current version: 1.25.1.
 
 ## Features
-- Lyrics that face you, from your own .lrc files or eight online sources, with word highlighting and emphasis on held words
+- Lyrics that face you, from your own .lrc files or eight online sources, with word highlighting and emphasis on held or stretched-out words
 - English translation under Korean, Japanese and Chinese lines, from Google, Gemini, Claude, OpenAI or DeepL
 - Album colors from the cover art, words that fly in, and sparks on the word being sung
 - Song card with cover art, title, artist and a time bar, laid out horizontally or vertically

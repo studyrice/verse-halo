@@ -388,7 +388,7 @@ public class Halo implements ClientModInitializer {
                 double fill = Math.clamp((sung - done) / w.length(), 0, 1);
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
-                float boost = emphasis(line, t, done, w.length(), total, r == rows.size() - 1 && done + w.length() >= total);
+                float boost = emphasis(line, t, done, w, total, r == rows.size() - 1 && done + w.length() >= total);
                 float in = cfg.flyIn ? Math.clamp((t - line.start() - Math.min(index++ * 45, 400)) / 250f, 0f, 1f) : 1;
                 float landed = overshoot(in);
                 if (alpha * in >= 0.01f) {
@@ -411,6 +411,19 @@ public class Halo implements ClientModInitializer {
         }
     }
 
+    /** Whether a letter (or "~") comes three or more times in a row, hyphens aside: "soooo", "so-o-o". */
+    static boolean stretched(String word) {
+        int run = 0, previous = 0;
+        for (int i = 0; i < word.length(); i++) {
+            int c = Character.toLowerCase(word.charAt(i));
+            if (c == '-') continue;
+            run = c == previous ? run + 1 : 1;
+            previous = c;
+            if (run >= 3 && (Character.isLetter(c) || c == '~')) return true;
+        }
+        return false;
+    }
+
     /** Eases from 0 to 1, going a little past before settling. */
     private static float overshoot(float x) {
         float d = x - 1;
@@ -420,9 +433,12 @@ public class Halo implements ClientModInitializer {
     /**
      * How strongly to stress a word right now, for words the singer holds.
      * With word timings this is measured; with line timings only the last word of a slow line is guessed.
+     * A word spelled stretched out ("muuuuch") is always stressed.
      */
-    private static float emphasis(Lrc.Line line, long t, int from, int length, int total, boolean last) {
+    private static float emphasis(Lrc.Line line, long t, int from, String word, int total, boolean last) {
         if (cfg.emphasis == 0) return 0;
+        int length = word.length();
+        boolean dragged = stretched(word);
         long start = -1, end = -1;
         if (!line.syls().isEmpty()) {
             int at = 0;
@@ -434,10 +450,10 @@ public class Halo implements ClientModInitializer {
                 at += y.chars();
             }
             // held: long in total, and slow for the number of letters
-            if (end - start < 800 || (end - start) / length < 160) return 0;
+            if (!dragged && (end - start < 800 || (end - start) / length < 160)) return 0;
         } else {
             double perLetter = (line.end() - line.start()) / (double) Math.max(1, total);
-            if (!last || perLetter < 220 || perLetter > 600) return 0; // much slower is usually a break
+            if (!dragged && (!last || perLetter < 220 || perLetter > 600)) return 0; // much slower is usually a break
             double sing = (line.end() - line.start()) * 0.9;
             start = line.start() + (long) (sing * from / total);
             end = line.start() + (long) (sing * (from + length) / total);
