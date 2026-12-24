@@ -18,6 +18,9 @@ final class Spotify {
 
     private record Lyrics(List<Lrc.Line> lines, String credit) {}
     private static Path keyFile;
+    static volatile boolean refetch; // set when the key changes
+
+    static Path keyFile() { return keyFile; }
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static volatile Process helper;
@@ -65,8 +68,9 @@ final class Spotify {
             String id = title + "|" + artist + "|" + seconds;
 
             Song old = song;
-            boolean same = old != null && old.id.equals(id);
-            int[] art = same ? old.art : null;
+            boolean sameSong = old != null && old.id.equals(id), same = sameSong && !refetch;
+            refetch = false;
+            int[] art = sameSong ? old.art : null;
             if (j.has("art")) art = cover(Base64.getDecoder().decode(j.get("art").getAsString()));
             else if (art == null && j.has("artUrl")) art = download(j.get("artUrl").getAsString());
             Lyrics found = same ? new Lyrics(old.lines, old.credit) : find(j.has("trackId") ? j.get("trackId").getAsString() : "", title, artist, seconds);

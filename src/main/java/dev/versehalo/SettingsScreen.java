@@ -1,114 +1,229 @@
 package dev.versehalo;
 
-import java.util.function.IntConsumer;
-import java.util.function.IntFunction;
-import java.util.function.Supplier;
-import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.Button;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.function.*;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
+/** A sidebar of categories with rows of switches, choices and sliders. */
 final class SettingsScreen extends Screen {
-    private static final String[] PLACES = {"Front", "Behind", "Left", "Right", "Above"};
-    private static final String[] CORNERS = {"Top left", "Top right", "Bottom left", "Bottom right"};
-    private static final String[] GLOWS = {"Off", "Normal", "Bright", "Max"};
-    private static final String[] SHADES = {"Off", "Light", "Dark"};
-    private int cell;
-    private Button colorButton;
+    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Spicy Lyrics"};
+    private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
+        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22;
+    private static int tab;
+    private String note = "";
+    private Row dragging;
+
+    /** A switch has on, a slider has get and set, anything else is a button showing value. */
+    private record Row(String label, Supplier<String> value, Runnable click, BooleanSupplier on,
+                       int min, int max, int step, IntSupplier get, IntConsumer set) {}
 
     SettingsScreen() { super(Component.literal("Verse Halo")); }
 
-    @Override
-    protected void init() {
-        Halo.Config c = Halo.cfg;
-        cell = 0;
-        // switches
-        button(() -> "Lyrics: " + onOff(c.on), () -> c.on = !c.on);
-        button(() -> "Translation: " + onOff(c.translate), () -> c.translate = !c.translate);
-        button(() -> "Follow view: " + onOff(c.follow), () -> c.follow = !c.follow);
-        button(() -> "Random spots: " + onOff(c.scatter), () -> c.scatter = !c.scatter);
-        button(() -> "Position: " + PLACES[Math.floorMod(c.position, 5)], () -> c.position = Math.floorMod(c.position + 1, 5));
-        button(() -> c.shiftX != 0 || c.shiftY != 0 ? "Move on screen (moved!)" : "Move on screen", () -> { onClose(); Halo.openEdit = true; });
-        button(() -> "Reset lyric position", () -> { c.shiftX = c.shiftY = 0; c.height = 1; rebuildWidgets(); });
-        colorButton = button(() -> "Color: " + Halo.COLOR_NAMES[Math.floorMod(c.color, Halo.COLOR_NAMES.length)],
-            () -> c.color = Math.floorMod(c.color + 1, Halo.COLOR_NAMES.length));
-        button(() -> "Color text: " + onOff(c.tint), () -> c.tint = !c.tint);
-        button(() -> "Chroma: " + onOff(c.chroma), () -> c.chroma = !c.chroma);
-        button(() -> "Glow: " + GLOWS[Math.floorMod(c.glowLevel, 4)], () -> c.glowLevel = Math.floorMod(c.glowLevel + 1, 4));
-        button(() -> "Outline: " + onOff(c.outline), () -> c.outline = !c.outline);
-        button(() -> "Text shadow: " + onOff(c.shadow), () -> c.shadow = !c.shadow);
-        button(() -> "Backdrop: " + SHADES[Math.floorMod(c.shade, 3)], () -> c.shade = Math.floorMod(c.shade + 1, 3));
-        button(() -> "Wavy: " + onOff(c.wave), () -> c.wave = !c.wave);
-        button(() -> "Bounce: " + onOff(c.bounce), () -> c.bounce = !c.bounce);
-        button(() -> "Song card: " + onOff(c.card), () -> c.card = !c.card);
-        button(() -> "Cover art: " + onOff(c.cover), () -> c.cover = !c.cover);
-        button(() -> "Cover quality: " + (c.hdCover ? "HD" : "Pixel"), () -> c.hdCover = !c.hdCover);
-        button(() -> "Card corner: " + CORNERS[Math.floorMod(c.corner, 4)], () -> { c.corner = Math.floorMod(c.corner + 1, 4); c.cardX = c.cardY = -1; });
-        button(() -> "Hide when zoomed: " + onOff(c.hideZoom), () -> c.hideZoom = !c.hideZoom);
-        cell = 24; // sliders start on a new row
-        // sliders: lowest, highest, step
-        slider(v -> "Size: " + v + "%", 50, 200, 5, c.size, v -> c.size = v);
-        slider(v -> "Distance: " + v, 2, 20, 1, c.distance, v -> c.distance = v);
-        slider(v -> "Height: " + v, -3, 6, 1, c.height, v -> c.height = v);
-        slider(v -> "Line spacing: " + v, 0, 32, 1, c.spacing, v -> c.spacing = v);
-        slider(v -> "Unsung words: " + v + "%", 5, 100, 5, c.dim, v -> c.dim = v);
-        slider(v -> "Card size: " + v + "%", 40, 250, 5, c.cardScale, v -> c.cardScale = v);
-        slider(v -> "Red: " + v, 0, 255, 1, c.red, v -> { c.red = v; custom(); });
-        slider(v -> "Green: " + v, 0, 255, 1, c.green, v -> { c.green = v; custom(); });
-        slider(v -> "Blue: " + v, 0, 255, 1, c.blue, v -> { c.blue = v; custom(); });
-        slider(v -> "Earlier by: " + v + " ms", -3000, 3000, 50, c.offset, v -> c.offset = v);
-        cell += 1;
-        button(() -> "Done", this::onClose);
-        tintColorButton();
+    private static Row toggle(String label, BooleanSupplier on, Runnable flip) {
+        return new Row(label, null, flip, on, 0, 0, 0, null, null);
     }
 
-    /** Moving a colour slider switches to the custom colour, on the text too. */
-    private void custom() {
+    private static Row button(String label, Supplier<String> value, Runnable click) {
+        return new Row(label, value, click, null, 0, 0, 0, null, null);
+    }
+
+    private static Row cycle(String label, String[] names, IntSupplier get, IntConsumer set) {
+        return button(label, () -> names[Math.floorMod(get.getAsInt(), names.length)],
+            () -> set.accept(Math.floorMod(get.getAsInt() + 1, names.length)));
+    }
+
+    private static Row slider(String label, int min, int max, int step, IntSupplier get, IntConsumer set) {
+        return new Row(label, null, null, null, min, max, step, get, set);
+    }
+
+    private List<Row> rows() {
+        Halo.Config c = Halo.cfg;
+        return switch (tab) {
+            case 0 -> List.of(
+                toggle("Lyrics", () -> c.on, () -> c.on = !c.on),
+                toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
+                toggle("Follow view", () -> c.follow, () -> c.follow = !c.follow),
+                toggle("Random spots when following", () -> c.scatter, () -> c.scatter = !c.scatter),
+                toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
+                slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
+            case 1 -> List.of(
+                cycle("Color", Halo.COLOR_NAMES, () -> c.color, v -> c.color = v),
+                toggle("Color the text", () -> c.tint, () -> c.tint = !c.tint),
+                toggle("Chroma", () -> c.chroma, () -> c.chroma = !c.chroma),
+                slider("Red", 0, 255, 1, () -> c.red, v -> { c.red = v; custom(); }),
+                slider("Green", 0, 255, 1, () -> c.green, v -> { c.green = v; custom(); }),
+                slider("Blue", 0, 255, 1, () -> c.blue, v -> { c.blue = v; custom(); }),
+                slider("Unsung words %", 5, 100, 5, () -> c.dim, v -> c.dim = v));
+            case 2 -> List.of(
+                cycle("Glow", new String[] {"Off", "Normal", "Bright", "Max"}, () -> c.glowLevel, v -> c.glowLevel = v),
+                toggle("Outline", () -> c.outline, () -> c.outline = !c.outline),
+                toggle("Text shadow", () -> c.shadow, () -> c.shadow = !c.shadow),
+                cycle("Backdrop", new String[] {"Off", "Light", "Dark"}, () -> c.shade, v -> c.shade = v),
+                toggle("Wavy", () -> c.wave, () -> c.wave = !c.wave),
+                toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce));
+            case 3 -> List.of(
+                cycle("Position", new String[] {"Front", "Behind", "Left", "Right", "Above"}, () -> c.position, v -> c.position = v),
+                slider("Distance", 2, 20, 1, () -> c.distance, v -> c.distance = v),
+                slider("Height", -3, 6, 1, () -> c.height, v -> c.height = v),
+                slider("Size %", 50, 200, 5, () -> c.size, v -> c.size = v),
+                slider("Line spacing", 0, 32, 1, () -> c.spacing, v -> c.spacing = v),
+                button("Move on screen", () -> c.shiftX != 0 || c.shiftY != 0 ? "Moved" : "Open",
+                    () -> { onClose(); Halo.openEdit = true; }),
+                button("Reset lyric position", () -> "Reset", () -> { c.shiftX = c.shiftY = 0; c.height = 1; }));
+            case 4 -> List.of(
+                toggle("Song card", () -> c.card, () -> c.card = !c.card),
+                toggle("Cover art", () -> c.cover, () -> c.cover = !c.cover),
+                toggle("HD cover", () -> c.hdCover, () -> c.hdCover = !c.hdCover),
+                cycle("Corner", new String[] {"Top left", "Top right", "Bottom left", "Bottom right"}, () -> c.corner,
+                    v -> { c.corner = v; c.cardX = c.cardY = -1; }),
+                slider("Card size %", 40, 250, 5, () -> c.cardScale, v -> c.cardScale = v));
+            default -> List.of(
+                button("API key", () -> Files.exists(Spotify.keyFile()) ? "Saved" : "None", () -> {}),
+                button("Copy your key, then", () -> "Import", this::importKey),
+                button("Delete the saved key", () -> "Remove", this::removeKey));
+        };
+    }
+
+    /** Reads the key from the clipboard, so it never goes through chat or the game log. */
+    private void importKey() {
+        String key = minecraft.keyboardHandler.getClipboard().strip();
+        if (!key.startsWith("sl_") || key.chars().anyMatch(Character::isWhitespace)) {
+            note = "The clipboard doesn't hold a Spicy Lyrics key";
+            return;
+        }
+        try {
+            Files.writeString(Spotify.keyFile(), key);
+            Spotify.refetch = true;
+            note = "Key imported";
+        } catch (Exception e) { note = "Could not save the key"; }
+    }
+
+    private void removeKey() {
+        try {
+            Files.deleteIfExists(Spotify.keyFile());
+            Spotify.refetch = true;
+            note = "Key removed";
+        } catch (Exception e) { note = "Could not remove the key"; }
+    }
+
+    private static void custom() {
         Halo.cfg.color = Halo.COLOR_NAMES.length - 1;
         Halo.cfg.tint = true;
         Halo.cfg.chroma = false;
-        colorButton.setMessage(Component.literal("Color: Custom"));
-        tintColorButton();
     }
 
-    /** The colour button shows the chosen colour as a preview. */
-    private void tintColorButton() {
-        colorButton.setMessage(colorButton.getMessage().copy().withColor(Halo.color()));
+    private int left() { return (width - W) / 2; }
+
+    private int top() { return (height - H) / 2; }
+
+    private static boolean in(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
-    private static String onOff(boolean b) { return b ? "On" : "Off"; }
-
-    private int cellX() { return width / 2 - 199 + (cell % 3) * 134; }
-
-    private int cellY() { return Math.max(2, height / 2 - 130) + (cell / 3) * 21; }
-
-    private Button button(Supplier<String> label, Runnable click) {
-        Button button = Button.builder(Component.literal(label.get()), b -> {
-            click.run();
-            Halo.save();
-            Halo.moved = true;
-            b.setMessage(Component.literal(label.get()));
-            if (b == colorButton) tintColorButton();
-        }).bounds(cellX(), cellY(), 130, 20).build();
-        cell++;
-        return addRenderableWidget(button);
+    /** A rectangle with clipped corners. */
+    private static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+        g.fill(x + 2, y, x + w - 2, y + 1, color);
+        g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
+        g.fill(x, y + 2, x + w, y + h - 2, color);
+        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
+        g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
     }
 
-    private void slider(IntFunction<String> label, int min, int max, int step, int start, IntConsumer set) {
-        double at = Math.clamp((start - min) / (double) (max - min), 0.0, 1.0);
-        addRenderableWidget(new AbstractSliderButton(cellX(), cellY(), 130, 20, Component.literal(label.apply(start)), at) {
-            private int current() { return min + (int) Math.round(value * (max - min) / step) * step; }
+    private void label(GuiGraphicsExtractor g, String text, int x, int y, int color) {
+        g.text(font, text, x, y, color, false);
+    }
 
-            @Override
-            protected void updateMessage() { setMessage(Component.literal(label.apply(current()))); }
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        super.extractRenderState(g, mx, my, delta);
+        int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
+        box(g, x, y, W, H, PANEL);
+        box(g, x, y, SIDE_W, H, SIDE);
+        label(g, "VERSE HALO", x + 12, y + 12, TEXT);
+        for (int i = 0; i < TABS.length; i++) {
+            int ty = y + 34 + i * 20;
+            if (i == tab) box(g, x + 6, ty, SIDE_W - 12, 18, ACCENT);
+            else if (in(mx, my, x + 6, ty, SIDE_W - 12, 18)) box(g, x + 6, ty, SIDE_W - 12, 18, HOVER);
+            label(g, TABS[i], x + 13, ty + 5, i == tab ? TEXT : MUTED);
+        }
+        label(g, TABS[tab], cx + 2, y + 12, TEXT);
+        label(g, "x", x + W - 16, y + 11, MUTED);
 
-            @Override
-            protected void applyValue() {
-                set.accept(current());
-                Halo.moved = true; // saved when the screen closes
+        List<Row> rows = rows();
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            int ry = y + 30 + i * ROW_H, end = cx + cw - 8;
+            box(g, cx, ry, cw, ROW_H - 3, in(mx, my, cx, ry, cw, ROW_H - 3) ? HOVER : ROW);
+            label(g, row.label(), cx + 8, ry + 6, TEXT);
+            if (row.on() != null) { // switch
+                boolean on = row.on().getAsBoolean();
+                box(g, end - 22, ry + 4, 22, 11, on ? ACCENT : 0xFF4A4E5E);
+                box(g, on ? end - 10 : end - 20, ry + 6, 8, 7, TEXT);
+            } else if (row.get() != null) { // slider
+                int v = row.get().getAsInt(), from = end - 100;
+                int fill = (int) (100 * Math.clamp((v - row.min()) / (double) (row.max() - row.min()), 0, 1));
+                g.fill(from, ry + 8, end, ry + 11, 0xFF4A4E5E);
+                g.fill(from, ry + 8, from + fill, ry + 11, ACCENT);
+                box(g, from + fill - 3, ry + 5, 6, 9, TEXT);
+                String number = String.valueOf(v);
+                label(g, number, from - 8 - font.width(number), ry + 6, MUTED);
+            } else {
+                String value = row.value().get();
+                int bw = Math.max(56, font.width(value) + 12);
+                box(g, end - bw, ry + 2, bw, 15, ACCENT);
+                label(g, value, end - bw / 2 - font.width(value) / 2, ry + 6, TEXT);
             }
-        });
-        cell++;
+        }
+        if (tab == 1) box(g, x + W - 44, y + 9, 18, 12, 0xFF000000 | Halo.color());
+        if (tab == 5) {
+            label(g, note.isEmpty() ? "Keys are invite only: hi@spicylyrics.org" : note, cx + 2, y + 104, MUTED);
+        }
+    }
+
+    private void slide(Row row, double mx) {
+        int from = left() + W - 16 - 100;
+        double at = Math.clamp((mx - from) / 100.0, 0.0, 1.0);
+        row.set().accept(row.min() + (int) Math.round(at * (row.max() - row.min()) / row.step()) * row.step());
+        Halo.moved = true;
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+        if (e.button() != 0) return super.mouseClicked(e, doubleClick);
+        int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
+        if (in(e.x(), e.y(), x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
+        for (int i = 0; i < TABS.length; i++)
+            if (in(e.x(), e.y(), x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; note = ""; return true; }
+        List<Row> rows = rows();
+        for (int i = 0; i < rows.size(); i++) {
+            if (!in(e.x(), e.y(), cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
+            Row row = rows.get(i);
+            if (row.set() != null) slide(dragging = row, e.x());
+            else {
+                row.click().run();
+                Halo.save();
+                Halo.moved = true;
+            }
+            return true;
+        }
+        return super.mouseClicked(e, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        if (dragging == null) return super.mouseDragged(e, dx, dy);
+        slide(dragging, e.x());
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent e) {
+        if (dragging != null) { dragging = null; Halo.save(); }
+        return super.mouseReleased(e);
     }
 
     @Override
