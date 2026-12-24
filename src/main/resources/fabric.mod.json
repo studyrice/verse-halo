@@ -1,4 +1,5 @@
 {
+  "icon": "assets/versehalo/icon.png",
   "schemaVersion": 1,
   "id": "versehalo",
   "version": "${version}",
