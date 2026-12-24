@@ -20,6 +20,7 @@ final class SettingsScreen extends Screen {
     private int scroll;
     private String note = "";
     private Row dragging;
+    private float zoom = 1; // undoes the GUI Scale setting; the menu is laid out in its own units
 
     /** A switch has on, a slider has get and set, anything else is a button showing value. */
     private record Row(String label, Supplier<String> value, Runnable click, BooleanSupplier on,
@@ -186,9 +187,9 @@ final class SettingsScreen extends Screen {
         Halo.cfg.chroma = false;
     }
 
-    private int left() { return (width - W) / 2; }
+    private int left() { return ((int) (width / zoom) - W) / 2; }
 
-    private int top() { return (height - H) / 2; }
+    private int top() { return ((int) (height / zoom) - H) / 2; }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -208,8 +209,14 @@ final class SettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
-        super.extractRenderState(g, mx, my, delta);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+        super.extractRenderState(g, mouseX, mouseY, delta);
+        // same size at any GUI Scale, but never bigger than the window
+        zoom = Math.min(Halo.UI_SCALE / (float) minecraft.getWindow().getGuiScale(),
+            Math.min(width / (W + 8f), height / (H + 8f)));
+        int mx = (int) (mouseX / zoom), my = (int) (mouseY / zoom);
+        g.pose().pushMatrix();
+        g.pose().scale(zoom);
         int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
         box(g, x, y, W, H, PANEL);
         box(g, x, y, SIDE_W, H, SIDE);
@@ -257,9 +264,11 @@ final class SettingsScreen extends Screen {
                 : Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem;
             label(g, note.isEmpty() ? hint : note, cx + 2, y + 34 + rows.size() * ROW_H, MUTED);
         }
+        g.pose().popMatrix();
     }
 
-    private void slide(Row row, double mx) {
+    private void slide(Row row, double mouseX) {
+        double mx = mouseX / zoom;
         int from = left() + W - 16 - 100;
         double at = Math.clamp((mx - from) / 100.0, 0.0, 1.0);
         row.set().accept(row.min() + (int) Math.round(at * (row.max() - row.min()) / row.step()) * row.step());
@@ -270,12 +279,13 @@ final class SettingsScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(e, doubleClick);
         int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
-        if (in(e.x(), e.y(), x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
+        double mx = e.x() / zoom, my = e.y() / zoom;
+        if (in(mx, my, x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)
-            if (in(e.x(), e.y(), x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; scroll = 0; note = ""; return true; }
+            if (in(mx, my, x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; scroll = 0; note = ""; return true; }
         List<Row> rows = visible(rows());
         for (int i = 0; i < rows.size(); i++) {
-            if (!in(e.x(), e.y(), cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
+            if (!in(mx, my, cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
             Row row = rows.get(i);
             if (row.set() != null) slide(dragging = row, e.x());
             else {

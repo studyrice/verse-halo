@@ -19,6 +19,7 @@ import net.minecraft.world.phys.Vec3;
 
 public class Halo implements ClientModInitializer {
     private static final double PIXEL = 0.045; // blocks per font pixel
+    static final float UI_SCALE = 3; // the card and menu are sized as at GUI Scale 3, whatever it is set to
     private static final Gson GSON = new Gson();
     static Config cfg = new Config();
     static volatile boolean moved, openEdit;
@@ -228,7 +229,7 @@ public class Halo implements ClientModInitializer {
         int textY = wide ? (Math.max(size, block) - block) / 2 : art ? size + 2 : 0;
         int w = wide ? size + gap + textW : Math.max(size, textW);
         int h = wide ? Math.max(size, block) : cfg.card ? textY + block : size;
-        float scale = cfg.cardScale / 100f;
+        float scale = cfg.cardScale / 100f * UI_SCALE / (float) mc.getWindow().getGuiScale();
         boxW = (int) (w * scale);
         boxH = (int) (h * scale);
         if (cfg.cardX >= 0) { // dragged in the editor
