@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 1.21.1)
+VERSE HALO - notes for the next AI assistant (current version 1.24.1)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -13,11 +13,12 @@ and prefers short, simple steps.
 
 FILES (src/main/java/dev/versehalo)
 Halo.java           drawing, song card, emphasis, config, /halo commands
-Spotify.java        song detection, LRCLIB, Spicy Lyrics API, cover art
+Spotify.java        song detection, cover art, background lyric loading
+Lyrics.java         lyric sources, own .lrc files
 SettingsScreen.java custom sidebar menu, Spicy key import from clipboard
 EditScreen.java     drag to move card and lyrics, scroll to resize
-Translate.java      English under Korean/Japanese/Chinese (MyMemory)
-Lrc.java            LRC parsing, line and syllable records
+Translate.java      English under Korean/Japanese/Chinese (Google gtx by default; Gemini, Claude, OpenAI, DeepL with a key)
+Lrc.java            LRC and TTML parsing, line and syllable records
 resources/versehalo smtc.ps1 (Windows helper), mac.js (macOS helper)
 
 HOW SONGS ARE DETECTED
@@ -29,6 +30,8 @@ BUILD STATUS
 1.16.0 menu seen running by the user (clicks were broken, fixed in 1.19.1).
 1.20.0 (time bar, card options, settings scrolling): not yet built with Gradle or seen in game.
 1.21.0 (line placement): not yet built with Gradle or seen in game.
+1.24.0 lyric sources: none called for real except what LRCLIB and Spicy did before.
+1.22.0/1.23.0 translators: never run against the live services. Model names are in Translate.java.
 Windows song detection: reported second-hand as not showing lyrics; cause unknown.
 macOS song detection: never run.
 

@@ -73,6 +73,8 @@ public class Halo implements ClientModInitializer {
         boolean wide = true, timeBar = true, cardBack = true;
         int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
         int placement = 0; // 0 set side, 1 scattered, 2 where you look
+        int translator = 0; // index into Translate.NAMES
+        int lyricSource = 0; // index into Lyrics.NAMES
         int emphasis = 1; // 0 off, 1 normal, 2 strong
         int red = 255, green = 110, blue = 200;
         int glowLevel = 2; // 0 off, 1 normal, 2 bright, 3 max
@@ -90,13 +92,15 @@ public class Halo implements ClientModInitializer {
         cfgFile = FabricLoader.getInstance().getConfigDir().resolve("versehalo.json");
         try { cfg = Objects.requireNonNull(GSON.fromJson(Files.readString(cfgFile), Config.class)); }
         catch (Exception ignored) {} // first run or bad file: defaults
-        Translate.emailFile = FabricLoader.getInstance().getConfigDir().resolve("versehalo-email.txt");
-        Spotify.start(FabricLoader.getInstance().getConfigDir().resolve("versehalo-spicy.txt"));
+        Translate.dir = FabricLoader.getInstance().getConfigDir();
+        Lyrics.dir = Translate.dir;
+        Spotify.start();
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("versehalo", "lyrics"), this::draw);
         ClientCommandRegistrationCallback.EVENT.register((d, access) -> d.register(ClientCommands.literal("halo")
             .then(ClientCommands.literal("gui").executes(c -> { openGui = true; return 1; }))
             .then(ClientCommands.literal("toggle").executes(c -> { cfg.on = !cfg.on; save(); return 1; }))
-            .then(ClientCommands.literal("status").executes(c -> { c.getSource().sendFeedback(Component.literal(Spotify.status)); return 1; }))));
+            .then(ClientCommands.literal("status").executes(c -> { c.getSource().sendFeedback(Component.literal(Spotify.status
+                + (Translate.problem.isEmpty() ? "" : ". " + Translate.problem))); return 1; }))));
     }
 
     private void draw(GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {

@@ -2,6 +2,7 @@ package dev.versehalo;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -11,7 +12,7 @@ import net.minecraft.network.chat.Component;
 
 /** A sidebar of categories with rows of switches, choices and sliders. */
 final class SettingsScreen extends Screen {
-    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Spicy Lyrics"};
+    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics"};
     private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
         HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
     private static int tab;
@@ -47,7 +48,6 @@ final class SettingsScreen extends Screen {
         return switch (tab) {
             case 0 -> List.of(
                 toggle("Lyrics", () -> c.on, () -> c.on = !c.on),
-                toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
                 toggle("Follow view", () -> c.follow, () -> c.follow = !c.follow),
                 toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
                 slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
@@ -91,12 +91,57 @@ final class SettingsScreen extends Screen {
                 cycle("Corner", new String[] {"Top left", "Top right", "Bottom left", "Bottom right"}, () -> c.corner,
                     v -> { c.corner = v; c.cardX = c.cardY = -1; }),
                 slider("Card size %", 40, 250, 5, () -> c.cardScale, v -> c.cardScale = v));
+            case 5 -> {
+                int service = Math.floorMod(c.translator, Translate.NAMES.length);
+                String prefix = new String[] {"", "", "sk-ant-", "sk-", ""}[service];
+                yield List.of(
+                    toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
+                    cycle("Translator", Translate.NAMES, () -> c.translator, v -> { c.translator = v; note = ""; Translate.reset(); }),
+                    button("API key", () -> service == 0 ? "Not needed" : saved(Translate.keyFile(service)), () -> {}),
+                    button("Copy your key, then", () -> "Import", () -> {
+                        if (service == 0) note = "Google needs no key";
+                        else importKey(Translate.keyFile(service), prefix, 20, Translate::reset);
+                    }),
+                    button("Delete the saved key", () -> "Remove", () -> {
+                        if (service > 0) remove(Translate.keyFile(service), Translate::reset);
+                    }));
+            }
             default -> List.of(
-                button("API key", () -> Files.exists(Spotify.keyFile()) ? "Saved" : "None", () -> {}),
-                button("Copy your key, then", () -> "Import", this::importKey),
-                button("Delete the saved key", () -> "Remove", this::removeKey));
+                cycle("Lyrics source", Lyrics.NAMES, () -> c.lyricSource,
+                    v -> { c.lyricSource = v; Spotify.refetch = true; }),
+                button("Copy an .lrc for this song, then", () -> "Import", this::importLrc),
+                button("Delete this song's .lrc", () -> "Remove", () -> {
+                    Spotify.Song song = Spotify.song;
+                    if (song != null) remove(Lyrics.file(song.title(), song.artist()), () -> Spotify.refetch = true);
+                }),
+                button("Spicy key (" + saved(Lyrics.spicyKey()) + "): copy, then", () -> "Import",
+                    () -> importKey(Lyrics.spicyKey(), "sl_", 4, () -> Spotify.refetch = true)),
+                button("Delete the Spicy key", () -> "Remove",
+                    () -> remove(Lyrics.spicyKey(), () -> Spotify.refetch = true)),
+                button("Musixmatch key (" + saved(Lyrics.musixmatchKey()) + "): copy, then", () -> "Import",
+                    () -> importKey(Lyrics.musixmatchKey(), "", 20, () -> Spotify.refetch = true)),
+                button("Delete the Musixmatch key", () -> "Remove",
+                    () -> remove(Lyrics.musixmatchKey(), () -> Spotify.refetch = true)));
         };
     }
+
+    private void importLrc() {
+        Spotify.Song song = Spotify.song;
+        String text = minecraft.keyboardHandler.getClipboard();
+        if (song == null) note = "Play the song first";
+        else if (Lrc.parse(text).isEmpty()) note = "The clipboard doesn't hold synced lyrics";
+        else {
+            try {
+                Path file = Lyrics.file(song.title(), song.artist());
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, text);
+                Spotify.refetch = true;
+                note = "Lyrics imported";
+            } catch (Exception e) { note = "Could not save the lyrics"; }
+        }
+    }
+
+    private static String saved(Path key) { return Files.exists(key) ? "Saved" : "None"; }
 
     /** The rows on screen; long tabs scroll with the mouse wheel. */
     private List<Row> visible() {
@@ -110,26 +155,29 @@ final class SettingsScreen extends Screen {
         return true;
     }
 
-    /** Reads the key from the clipboard, so it never goes through chat or the game log. */
-    private void importKey() {
+    /** Reads a key from the clipboard, so it never goes through chat or the game log. */
+    private void importKey(Path file, String prefix, int shortest, Runnable changed) {
         String key = minecraft.keyboardHandler.getClipboard().strip();
-        if (!key.startsWith("sl_") || key.chars().anyMatch(Character::isWhitespace)) {
-            note = "The clipboard doesn't hold a Spicy Lyrics key";
+        // a key for one service must not be saved, and then sent, as another's
+        boolean wrong = !prefix.equals("sl_") && key.startsWith("sl_") || !prefix.equals("sk-ant-") && key.startsWith("sk-ant-");
+        if (wrong || !key.startsWith(prefix) || key.length() < shortest || key.contains("://")
+                || key.chars().anyMatch(ch -> ch <= ' ' || ch > '~')) {
+            note = "The clipboard doesn't hold a key for this";
             return;
         }
         try {
-            Files.writeString(Spotify.keyFile(), key);
-            Spotify.refetch = true;
+            Files.writeString(file, key);
+            changed.run();
             note = "Key imported";
         } catch (Exception e) { note = "Could not save the key"; }
     }
 
-    private void removeKey() {
+    private void remove(Path file, Runnable changed) {
         try {
-            Files.deleteIfExists(Spotify.keyFile());
-            Spotify.refetch = true;
-            note = "Key removed";
-        } catch (Exception e) { note = "Could not remove the key"; }
+            Files.deleteIfExists(file);
+            changed.run();
+            note = "Removed";
+        } catch (Exception e) { note = "Could not remove it"; }
     }
 
     private static void custom() {
@@ -203,8 +251,10 @@ final class SettingsScreen extends Screen {
             }
         }
         if (tab == 1) box(g, x + W - 44, y + 9, 18, 12, 0xFF000000 | Halo.color());
-        if (tab == 5) {
-            label(g, note.isEmpty() ? "Keys are invite only: hi@spicylyrics.org" : note, cx + 2, y + 104, MUTED);
+        if (tab >= 5) { // under the key rows
+            String hint = tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
+                : Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem;
+            label(g, note.isEmpty() ? hint : note, cx + 2, y + 34 + rows.size() * ROW_H, MUTED);
         }
     }
 

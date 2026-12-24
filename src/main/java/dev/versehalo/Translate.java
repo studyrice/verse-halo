@@ -8,53 +8,215 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** English translations of Korean, Japanese and Chinese lines, from MyMemory. */
+/** English translations of Korean, Japanese and Chinese lines, from Google or a service the user has a key for. */
 final class Translate {
+    static final String[] NAMES = {"Google", "Gemini", "Claude", "OpenAI", "DeepL"};
+    private static final int GOOGLE = 0, GEMINI = 1, CLAUDE = 2, OPENAI = 3, DEEPL = 4;
+    private static final String PROMPT = "The input is a JSON array of consecutive lines from one song. "
+        + "Translate each into natural English, using the whole song for context and keeping its tone and slang. "
+        + "Reply with only a JSON array of strings: one translation per input line, same order, same length.";
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "versehalo-translate"); t.setDaemon(true); return t;
     });
     private static final Map<String, String> DONE = new ConcurrentHashMap<>();
     private static final Set<String> ASKED = ConcurrentHashMap.newKeySet();
-    private static volatile long pausedUntil;
-    static Path emailFile; // optional: an email raises the daily limit
+    private static final long[] pausedUntil = new long[NAMES.length];
+    static volatile String problem = "";
+    static Path dir; // where the key files are
 
     static String get(String text) { return DONE.get(text); }
+
+    static Path keyFile(int service) {
+        return dir.resolve("versehalo-" + NAMES[service].toLowerCase(Locale.ROOT) + "-key.txt");
+    }
+
+    /** Translates again, for when the service or a key changes. */
+    static void reset() {
+        DONE.clear();
+        ASKED.clear();
+        Arrays.fill(pausedUntil, 0);
+        problem = "";
+    }
 
     static void song(List<Lrc.Line> lines) {
         String all = lines.stream().map(Lrc.Line::text).reduce("", String::concat);
         // kana means Japanese, so its kanji-only lines are not mistaken for Chinese
         String lang = has(all, Character.UnicodeScript.HIRAGANA) || has(all, Character.UnicodeScript.KATAKANA) ? "ja" : "zh-CN";
+        Map<String, List<String>> fresh = new HashMap<>(); // by language
         for (Lrc.Line line : lines) {
             String text = line.text();
             String from = has(text, Character.UnicodeScript.HANGUL) ? "ko"
                 : has(text, Character.UnicodeScript.HIRAGANA) || has(text, Character.UnicodeScript.KATAKANA)
                     || has(text, Character.UnicodeScript.HAN) ? lang : null;
-            if (from != null && ASKED.add(text)) EXEC.execute(() -> fetch(text, from));
+            if (from != null && ASKED.add(text)) fresh.computeIfAbsent(from, k -> new ArrayList<>()).add(text);
         }
+        // lines go together so each is translated with its neighbours as context
+        fresh.forEach((from, texts) -> {
+            for (int i = 0; i < texts.size(); i += 50) { // DeepL takes 50 at most
+                List<String> part = texts.subList(i, Math.min(texts.size(), i + 50));
+                EXEC.execute(() -> fetch(part, from));
+            }
+        });
     }
 
     private static boolean has(String s, Character.UnicodeScript script) {
         return s.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == script);
     }
 
-    private static void fetch(String text, String from) {
-        try {
-            if (System.currentTimeMillis() < pausedUntil) { ASKED.remove(text); return; }
-            String url = "https://api.mymemory.translated.net/get?q=" + enc(text) + "&langpair=" + enc(from + "|en");
-            if (emailFile != null && Files.exists(emailFile)) url += "&de=" + enc(Files.readString(emailFile).strip());
-            var r = HTTP.send(HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(10)).build(),
-                HttpResponse.BodyHandlers.ofString());
-            JsonObject j = JsonParser.parseString(r.body()).getAsJsonObject();
-            if (r.statusCode() != 200 || j.get("responseStatus").getAsInt() != 200) {
-                pausedUntil = System.currentTimeMillis() + 3_600_000; // most likely the daily limit
-                Spotify.status = "Translation unavailable (daily limit?)";
-                ASKED.remove(text);
-                return;
-            }
-            DONE.put(text, j.getAsJsonObject("responseData").get("translatedText").getAsString());
-        } catch (Exception e) { ASKED.remove(text); }
+    private static void fetch(List<String> texts, String from) {
+        int chosen = Math.floorMod(Halo.cfg.translator, NAMES.length);
+        List<String> english = chosen == GOOGLE ? null : ask(chosen, texts, from);
+        if (english == null) english = ask(GOOGLE, texts, from); // also the fallback for a bad key or a limit
+        if (english == null) { ASKED.removeAll(texts); return; }
+        for (int i = 0; i < english.size(); i++) {
+            String line = english.get(i).strip();
+            if (!line.isEmpty() && !line.equalsIgnoreCase(texts.get(i))) DONE.put(texts.get(i), line);
+        }
     }
 
-    private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
+    /** One translation per text, or null if this service could not give that. */
+    private static List<String> ask(int service, List<String> texts, String from) {
+        if (System.currentTimeMillis() < pausedUntil[service]) return null;
+        try {
+            String key = service == GOOGLE ? "" : Files.readString(keyFile(service)).strip();
+            var r = HTTP.send(request(service, key, texts, from), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() != 200) {
+                pausedUntil[service] = System.currentTimeMillis() + 600_000; // bad key or rate limit
+                problem = NAMES[service] + " translation failed (" + r.statusCode() + ")";
+                return null;
+            }
+            List<String> english = parse(service, r.body(), texts.size());
+            if (english.size() == texts.size()) {
+                if (service == Math.floorMod(Halo.cfg.translator, NAMES.length)) problem = "";
+                return english;
+            }
+            if (service != GOOGLE) {
+                problem = NAMES[service] + " sent an unusable answer";
+                return null;
+            }
+            List<String> single = new ArrayList<>(); // Google merged lines: do them one at a time
+            for (String text : texts) {
+                List<String> one = ask(service, List.of(text), from);
+                if (one == null) return null;
+                single.addAll(one);
+            }
+            return single;
+        } catch (NoSuchFileException e) { problem = "No " + NAMES[service] + " key saved"; }
+        catch (Exception e) { problem = NAMES[service] + " translation failed"; } // no details: they could hold the key
+        return null;
+    }
+
+    private static HttpRequest request(int service, String key, List<String> texts, String from) {
+        JsonArray lines = new JsonArray();
+        texts.forEach(lines::add);
+        String url, body;
+        String[] headers;
+        switch (service) {
+            case GEMINI -> {
+                url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
+                headers = new String[] {"x-goog-api-key", key};
+                JsonObject json = new JsonObject(), config = new JsonObject();
+                config.addProperty("responseMimeType", "application/json");
+                JsonArray contents = new JsonArray();
+                contents.add(parts(lines.toString()));
+                json.add("systemInstruction", parts(PROMPT));
+                json.add("contents", contents);
+                json.add("generationConfig", config);
+                body = json.toString();
+            }
+            case CLAUDE -> {
+                url = "https://api.anthropic.com/v1/messages";
+                headers = new String[] {"x-api-key", key, "anthropic-version", "2023-06-01"};
+                JsonObject json = new JsonObject();
+                json.addProperty("model", "claude-haiku-5-5");
+                json.addProperty("max_tokens", 8000);
+                json.addProperty("system", PROMPT);
+                JsonArray messages = new JsonArray();
+                messages.add(message("user", lines.toString()));
+                json.add("messages", messages);
+                body = json.toString();
+            }
+            case OPENAI -> {
+                url = "https://api.openai.com/v1/chat/completions";
+                headers = new String[] {"Authorization", "Bearer " + key};
+                JsonObject json = new JsonObject();
+                json.addProperty("model", "gpt-6-luna");
+                json.addProperty("reasoning_effort", "none");
+                JsonArray messages = new JsonArray();
+                messages.add(message("system", PROMPT));
+                messages.add(message("user", lines.toString()));
+                json.add("messages", messages);
+                body = json.toString();
+            }
+            case DEEPL -> { // free keys end in :fx and have their own address
+                url = "https://api" + (key.endsWith(":fx") ? "-free" : "") + ".deepl.com/v2/translate";
+                headers = new String[] {"Authorization", "DeepL-Auth-Key " + key};
+                JsonObject json = new JsonObject();
+                json.add("text", lines);
+                json.addProperty("source_lang", from.substring(0, 2).toUpperCase(Locale.ROOT));
+                json.addProperty("target_lang", "EN-US");
+                json.addProperty("context", String.join("\n", texts));
+                body = json.toString();
+            }
+            default -> { // ponytail: unofficial free endpoint; if Google closes it, a key is the way
+                url = "https://translate.googleapis.com/translate_a/single";
+                headers = new String[0];
+                body = "client=gtx&dt=t&tl=en&sl=" + from + "&q="
+                    + URLEncoder.encode(String.join("\n", texts), StandardCharsets.UTF_8);
+            }
+        }
+        var request = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(60))
+            .header("Content-Type", service == GOOGLE ? "application/x-www-form-urlencoded" : "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (headers.length > 0) request.headers(headers);
+        return request.build();
+    }
+
+    /** Gemini's {"parts": [{"text": ...}]}. */
+    private static JsonObject parts(String text) {
+        JsonObject part = new JsonObject(), out = new JsonObject();
+        part.addProperty("text", text);
+        JsonArray parts = new JsonArray();
+        parts.add(part);
+        out.add("parts", parts);
+        return out;
+    }
+
+    private static JsonObject message(String role, String content) {
+        JsonObject m = new JsonObject();
+        m.addProperty("role", role);
+        m.addProperty("content", content);
+        return m;
+    }
+
+    static List<String> parse(int service, String body, int count) {
+        JsonElement json = JsonParser.parseString(body);
+        List<String> out = new ArrayList<>();
+        if (service == GOOGLE) { // [[[english, original, ...], ...], ...], one entry per sentence
+            StringBuilder all = new StringBuilder();
+            for (JsonElement piece : json.getAsJsonArray().get(0).getAsJsonArray())
+                all.append(piece.getAsJsonArray().get(0).getAsString());
+            String text = all.toString().strip();
+            return count == 1 ? List.of(text.replace('\n', ' ')) : List.of(text.split("\n"));
+        }
+        JsonObject o = json.getAsJsonObject();
+        if (service == DEEPL) {
+            for (JsonElement t : o.getAsJsonArray("translations")) out.add(t.getAsJsonObject().get("text").getAsString());
+            return out;
+        }
+        StringBuilder text = new StringBuilder();
+        if (service == OPENAI) {
+            text.append(o.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString());
+        } else {
+            JsonArray blocks = service == CLAUDE ? o.getAsJsonArray("content")
+                : o.getAsJsonArray("candidates").get(0).getAsJsonObject().getAsJsonObject("content").getAsJsonArray("parts");
+            for (JsonElement b : blocks) // Claude can also send blocks without text
+                if (b.getAsJsonObject().has("text")) text.append(b.getAsJsonObject().get("text").getAsString());
+        }
+        // tolerate words or a code fence around the array
+        String array = text.substring(text.indexOf("["), text.lastIndexOf("]") + 1);
+        for (JsonElement line : JsonParser.parseString(array).getAsJsonArray()) out.add(line.getAsString());
+        return out;
+    }
 }

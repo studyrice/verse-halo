@@ -2,10 +2,10 @@ package dev.versehalo;
 
 import com.google.gson.*;
 import java.net.*;
-import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 /** Reads the current song from a media player on this PC on Linux, Windows or macOS. */
 final class Spotify {
@@ -15,24 +15,23 @@ final class Spotify {
     static volatile Song song;
     static volatile String status = "Waiting for a player";
 
-    private record Lyrics(List<Lrc.Line> lines, String credit) {}
-    private static Path keyFile;
-    static volatile boolean refetch; // set when the key changes
+    static volatile boolean refetch; // set when the lyric settings change
 
-    static Path keyFile() { return keyFile; }
+    // lyrics load on their own thread: trying several sources can take a while
+    private static final ExecutorService LOADER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "versehalo-lyrics"); t.setDaemon(true); return t;
+    });
+    private static volatile String wanted = "";
+    private static volatile Lyrics.Found loaded; // for the wanted song; null while searching
 
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static volatile Process helper;
 
-    static void start(Path spicyKey) {
-        keyFile = spicyKey;
+    static void start() {
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         Runnable source = os.startsWith("windows") || os.startsWith("mac") ? () -> run(os.startsWith("mac")) : Spotify::linux;
         Thread t = new Thread(source, "versehalo"); t.setDaemon(true); t.start();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (helper != null) helper.destroy(); }));
     }
-
-    private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
 
     /** Runs the PowerShell helper and reads it line by line, restarting it if it stops. */
     private static void run(boolean mac) {
@@ -66,15 +65,26 @@ final class Spotify {
             String id = title + "|" + artist + "|" + seconds;
 
             Song old = song;
-            boolean sameSong = old != null && old.id.equals(id), same = sameSong && !refetch;
-            refetch = false;
+            boolean sameSong = old != null && old.id.equals(id);
             int[] art = sameSong ? old.art : null;
             if (j.has("art")) art = cover(Base64.getDecoder().decode(j.get("art").getAsString()));
             else if (art == null && j.has("artUrl")) art = download(j.get("artUrl").getAsString());
-            Lyrics found = same ? new Lyrics(old.lines, old.credit) : find(j.has("trackId") ? j.get("trackId").getAsString() : "", title, artist, seconds);
+            if (!sameSong || refetch) {
+                refetch = false;
+                loaded = null;
+                wanted = id;
+                String trackId = j.has("trackId") ? j.get("trackId").getAsString() : "";
+                LOADER.execute(() -> {
+                    if (!id.equals(wanted)) return; // already skipped past
+                    Lyrics.Found result = Lyrics.find(trackId, title, artist, seconds);
+                    if (id.equals(wanted)) loaded = result;
+                });
+            }
+            Lyrics.Found found = loaded == null ? Lyrics.NONE : loaded;
             song = new Song(id, title, artist, j.get("position").getAsLong(), seconds * 1000, j.get("at").getAsLong(),
-                j.get("playing").getAsBoolean(), found.lines, found.credit, art);
-            status = found.lines.isEmpty() ? "No synced lyrics for this song" : "Connected";
+                j.get("playing").getAsBoolean(), found.lines(), found.credit(), art);
+            status = loaded == null ? "Looking for lyrics"
+                : found.lines().isEmpty() ? "No synced lyrics for this song" : "Connected, lyrics from " + found.source();
         } catch (Exception e) { status = "Error: " + e; }
     }
 
@@ -87,7 +97,7 @@ final class Spotify {
                 // prefers the Spotify app, falls back to any other player (e.g. a browser)
                 Process p = new ProcessBuilder("playerctl", "--player=spotify,%any", "metadata", "--format",
                     "{{status}}\n{{position}}\n{{mpris:length}}\n{{mpris:trackid}}\n{{mpris:artUrl}}\n{{artist}}\n{{title}}").start();
-                if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly(); status = "playerctl timed out"; continue; }
+                if (!p.waitFor(2, TimeUnit.SECONDS)) { p.destroyForcibly(); status = "playerctl timed out"; continue; }
                 String[] s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\n", 7);
                 JsonObject j = new JsonObject();
                 boolean found = p.exitValue() == 0 && s.length == 7;
@@ -110,29 +120,6 @@ final class Spotify {
     private static long micros(String s) {
         try { return (long) Double.parseDouble(s.strip()); }
         catch (NumberFormatException e) { return 0; }
-    }
-
-    private static List<Lrc.Line> lyrics(String title, String artist, long seconds) throws Exception {
-        List<Lrc.Line> lines = lookup(title, artist, seconds);
-        // several artists arrive as "A, B": retry with the first one
-        if (lines.isEmpty() && artist.contains(", ")) lines = lookup(title, artist.substring(0, artist.indexOf(", ")), seconds);
-        return lines;
-    }
-
-    /** The JSON at a web address, or null if the server has nothing. The key may be null. */
-    private static JsonObject get(String url, String key) throws Exception {
-        var req = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/1.18")
-            .timeout(java.time.Duration.ofSeconds(10));
-        if (key != null) req.header("Authorization", "Bearer " + key);
-        var r = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
-        return r.statusCode() == 200 ? JsonParser.parseString(r.body()).getAsJsonObject() : null;
-    }
-
-    private static List<Lrc.Line> lookup(String title, String artist, long seconds) throws Exception {
-        JsonObject found = get("https://lrclib.net/api/get?track_name=" + enc(title)
-            + "&artist_name=" + enc(artist) + "&duration=" + seconds, null);
-        JsonElement s = found == null ? null : found.get("syncedLyrics");
-        return s == null || s.isJsonNull() ? List.of() : Lrc.parse(s.getAsString());
     }
 
     static final int ART = 192;
@@ -167,74 +154,5 @@ final class Spotify {
                     px[y * ART + x] = average(img, x, y);
             return px;
         } catch (Exception e) { return null; }
-    }
-
-    /** Spicy Lyrics if a key is saved, otherwise (or if it has nothing) LRCLIB. */
-    private static Lyrics find(String trackId, String title, String artist, long seconds) throws Exception {
-        if (Files.exists(keyFile)) {
-            try {
-                Lyrics spicy = spicy(Files.readString(keyFile).strip(), trackId, title, artist, seconds);
-                if (spicy != null) return spicy;
-            } catch (Exception ignored) {} // fall back to LRCLIB
-        }
-        return new Lyrics(lyrics(title, artist, seconds), "");
-    }
-
-    private static JsonObject api(String key, String path) throws Exception {
-        JsonObject answer = get("https://api.spicylyrics.org/v1/" + path, key);
-        return answer == null ? null : answer.getAsJsonObject("Body");
-    }
-
-    private static Lyrics spicy(String key, String trackId, String title, String artist, long seconds) throws Exception {
-        // the Spotify app reports ids like /com/spotify/track/<22 chars>
-        String id = trackId.substring(trackId.lastIndexOf('/') + 1);
-        if (!trackId.contains("spotify") || id.length() != 22) {
-            JsonObject found = api(key, "tracks/search?title=" + enc(title) + "&artist=" + enc(artist) + "&duration=" + seconds);
-            if (found == null || found.getAsJsonArray("results").isEmpty()) return null;
-            JsonObject first = found.getAsJsonArray("results").get(0).getAsJsonObject();
-            if (!first.get("tier").getAsString().equals("exact")) return null;
-            id = first.get("id").getAsString();
-        }
-        JsonObject body = api(key, "lyrics/" + enc(id));
-        if (body == null || body.get("Type").getAsString().equals("Static")) return null;
-
-        boolean syllables = body.get("Type").getAsString().equals("Syllable");
-        List<Lrc.Line> lines = new ArrayList<>();
-        for (JsonElement e : body.getAsJsonArray("Content")) {
-            JsonObject line = e.getAsJsonObject();
-            if (!syllables) {
-                lines.add(new Lrc.Line(ms(line, "StartTime"), ms(line, "EndTime"), line.get("Text").getAsString(), List.of()));
-                continue;
-            }
-            JsonObject lead = line.getAsJsonObject("Lead");
-            StringBuilder text = new StringBuilder();
-            List<Lrc.Syl> syls = new ArrayList<>();
-            for (JsonElement x : lead.getAsJsonArray("Syllables")) {
-                JsonObject y = x.getAsJsonObject();
-                String part = y.get("Text").getAsString();
-                text.append(part);
-                if (!y.has("IsPartOfWord") || !y.get("IsPartOfWord").getAsBoolean()) text.append(' ');
-                syls.add(new Lrc.Syl(part.replace(" ", "").length(), ms(y, "StartTime"), ms(y, "EndTime")));
-            }
-            lines.add(new Lrc.Line(ms(lead, "StartTime"), ms(lead, "EndTime"), text.toString().strip(), syls));
-        }
-        return new Lyrics(lines, credit(body));
-    }
-
-    private static long ms(JsonObject o, String name) { return Math.round(o.get(name).getAsDouble() * 1000); }
-
-    private static String credit(JsonObject body) {
-        String source = body.get("source").getAsString();
-        if (source.equals("apple_music")) return "Lyrics: Apple Music via Spicy Lyrics";
-        if (source.equals("spotify")) return "Lyrics: Spotify via Spicy Lyrics";
-        if (!source.equals("spicy_lyrics")) return "Lyrics: unknown source";
-        String out = "Lyrics: Spicy Lyrics";
-        JsonObject who = body.getAsJsonObject("UploadAttribution");
-        for (String[] role : new String[][] {{"Uploader", "uploaded by"}, {"Maker", "made by"}}) {
-            if (who == null || !who.has(role[0])) continue;
-            JsonObject p = who.getAsJsonObject(role[0]);
-            out += "\n" + role[1] + " " + p.get("username").getAsString() + " - " + p.get("url").getAsString();
-        }
-        return out;
     }
 }

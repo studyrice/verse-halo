@@ -3,11 +3,11 @@
 <img src="src/main/resources/assets/versehalo/icon.png" width="128" alt="Verse Halo icon">
 
 A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
-Current version: 1.21.1.
+Current version: 1.24.1.
 
 ## Features
-- Lyrics that face you, from LRCLIB or Spicy Lyrics, with word highlighting and emphasis on held words
-- English translation under Korean, Japanese and Chinese lines
+- Lyrics that face you, from your own .lrc files or eight online sources, with word highlighting and emphasis on held words
+- English translation under Korean, Japanese and Chinese lines, from Google, Gemini, Claude, OpenAI or DeepL
 - Song card with cover art, title, artist and a time bar, laid out horizontally or vertically
 - Song card colors for text, time bar and background, with adjustable or no background box
 - Colors (including custom), chroma, glow, outline, shadow, backdrop, wavy and bounce
@@ -34,10 +34,24 @@ No Spotify login, developer app or Premium needed.
 - `/halo toggle` turns lyrics on or off
 - `/halo status` shows what is wrong if nothing appears
 
-## Spicy Lyrics (optional)
-Keys are invite only (hi@spicylyrics.org). Copy yours, open `/halo gui`, choose **Spicy Lyrics** and press **Import**.
-Credits for the lyrics are shown on screen.
+## Translation keys (optional)
+Google works with no key. For Gemini, Claude, OpenAI or DeepL, make an API key with that service, copy it,
+open `/halo gui`, choose **Translation**, pick the translator and press **Import**.
+Their limits and charges apply. If a key fails, Google is used.
+Keys are saved as plain text in the `config` folder, so don't share those files.
+
+## Lyrics sources
+In `/halo gui`, **Lyrics** tab. **Auto** tries Spicy Lyrics, BiniLyrics, Unison, LRCLIB, Musixmatch, NetEase,
+QQ Music and Kugou, and uses the first that has synced lyrics. Picking one tries it first.
+A source that is down or has no synced lyrics for the song is skipped.
+
+- Your own lyrics win over all of them: copy the text of an .lrc file and press **Import** while the song plays,
+  or put `Artist - Title.lrc` in `config/versehalo-lyrics`.
+- Spicy Lyrics needs a key (invite only, hi@spicylyrics.org). Credits are shown on screen.
+- Musixmatch needs your own API key on a plan that includes synced lyrics.
+- NetEase, QQ Music and Kugou have no public API, so they can stop working.
 
 ## Privacy
-Song titles and artists are sent to the lyric services. CJK lyric lines are sent to MyMemory for translation.
-To raise its daily limit you can put your email in `config/versehalo-email.txt`, which is sent to MyMemory.
+Song titles and artists are sent to the lyric services, one after another until one has the song.
+That includes NetEase, QQ Music and Kugou, which are in China. CJK lyric lines are sent to the translator you pick, and to Google Translate (a free, unofficial address that
+could stop working) if that one fails or none is picked.
