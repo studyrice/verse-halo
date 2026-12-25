@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 
 /** A sidebar of categories with rows of switches, choices and sliders. */
 final class SettingsScreen extends Screen {
-    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics"};
+    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics", "Music"};
     private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
         HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
     private static final Runnable RELOAD = () -> Spotify.refetch = true; // look for lyrics again
@@ -115,7 +115,7 @@ final class SettingsScreen extends Screen {
                         if (service > 0) remove(Translate.keyFile(service), Translate::reset);
                     }));
             }
-            default -> List.of(
+            case 6 -> List.of(
                 cycle("Lyrics source", Lyrics.NAMES, () -> c.lyricSource,
                     v -> { c.lyricSource = v; Spotify.refetch = true; }),
                 button("Copy an .lrc for this song, then", () -> "Import", this::importLrc),
@@ -131,6 +131,11 @@ final class SettingsScreen extends Screen {
                     () -> importKey(Lyrics.musixmatchKey(), "", 20, RELOAD)),
                 button("Delete the Musixmatch key", () -> "Remove",
                     () -> remove(Lyrics.musixmatchKey(), RELOAD)));
+            default -> List.of(
+                button("Previous song", () -> "<<", () -> Spotify.control("previous")),
+                button("Play or pause", () -> Spotify.song != null && Spotify.song.playing() ? "Pause" : "Play",
+                    () -> Spotify.control("play-pause")),
+                button("Next song", () -> ">>", () -> Spotify.control("next")));
         };
     }
 
@@ -270,12 +275,33 @@ final class SettingsScreen extends Screen {
             }
         }
         if (tab == 1) box(g, x + W - 44, y + 9, 18, 12, 0xFF000000 | Halo.color());
-        if (tab >= 5) { // under the key rows
-            String hint = tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
+        if (tab >= 5) { // under the key and music rows
+            String hint = tab == 7 ? "Change keys in Options, Controls"
+                : tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
                 : Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem;
             label(g, note.isEmpty() ? hint : note, cx + 2, y + 34 + rows.size() * ROW_H, MUTED);
         }
+        if (tab == 7) upNext(g, cx + 2, y + 34 + rows.size() * ROW_H + 16, cw - 4);
         g.pose().popMatrix();
+    }
+
+    /** The queue, under the music buttons. */
+    private void upNext(GuiGraphicsExtractor g, int x, int y, int width) {
+        List<String> songs = UpNext.songs;
+        label(g, "Up next", x, y, TEXT);
+        if (songs.isEmpty()) {
+            label(g, !UpNext.problem.isEmpty() ? UpNext.problem
+                : UpNext.connected ? "Nothing queued" : "Needs the Spicetify script (see README)", x, y + 12, MUTED);
+        }
+        for (int i = 0; i < songs.size(); i++) {
+            String song = (i + 1) + ". " + songs.get(i);
+            if (font.width(song) > width) {
+                while (!song.isEmpty() && font.width(song + "...") > width)
+                    song = song.substring(0, song.offsetByCodePoints(song.length(), -1));
+                song += "...";
+            }
+            label(g, song, x, y + 12 + i * 11, MUTED);
+        }
     }
 
     private void slide(Row row, double mouseX) {

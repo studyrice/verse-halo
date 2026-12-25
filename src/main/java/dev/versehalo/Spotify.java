@@ -23,6 +23,7 @@ final class Spotify {
     private static volatile Lyrics.Found loaded; // for the wanted song; null while searching
 
     private static volatile Process helper;
+    private static volatile String macApp = ""; // which app the macOS helper is reporting
 
     static Thread daemon(Runnable task, String name) {
         Thread t = new Thread(task, name);
@@ -38,6 +39,25 @@ final class Spotify {
         Runnable source = os.startsWith("windows") || os.startsWith("mac") ? () -> run(os.startsWith("mac")) : Spotify::linux;
         daemon(source, "versehalo").start();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (helper != null) helper.destroy(); }));
+    }
+
+    /** Sends "play-pause", "next" or "previous" to the player, without holding up the game. */
+    static void control(String action) {
+        daemon(() -> {
+            try {
+                String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+                if (os.startsWith("windows")) { // the running helper reads it
+                    Process p = helper;
+                    if (p == null) return;
+                    p.getOutputStream().write((action + "\n").getBytes(StandardCharsets.UTF_8));
+                    p.getOutputStream().flush();
+                } else if (os.startsWith("mac")) {
+                    if (macApp.isEmpty()) return; // don't launch a player just to skip
+                    String verb = action.equals("play-pause") ? "playpause" : action + " track";
+                    new ProcessBuilder("/usr/bin/osascript", "-e", "tell application \"" + macApp + "\" to " + verb).start();
+                } else new ProcessBuilder("playerctl", "--player=spotify,%any", action).start();
+            } catch (Exception e) { status = "Error: " + e.getMessage(); }
+        }, "versehalo-control").start();
     }
 
     /** Runs the Windows or macOS helper and reads it line by line, restarting it if it stops. */
@@ -65,6 +85,7 @@ final class Spotify {
     private static void update(JsonObject j) {
         try {
             if (j.has("error")) { status = "Error: " + j.get("error").getAsString(); return; }
+            if (j.has("app")) macApp = j.get("app").getAsString();
             String title = j.get("title").getAsString().strip();
             if (title.isEmpty()) { song = null; status = "No player found"; return; }
             String artist = j.get("artist").getAsString().strip();

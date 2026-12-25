@@ -1,14 +1,18 @@
 package dev.versehalo;
 
 import com.google.gson.Gson;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.*;
 import java.util.*;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -109,12 +113,29 @@ public class Halo implements ClientModInitializer {
         Translate.dir = FabricLoader.getInstance().getConfigDir();
         Lyrics.dir = Translate.dir;
         Spotify.start();
+        UpNext.start();
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("versehalo", "lyrics"), this::draw);
+        var music = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("versehalo", "music"));
+        mediaKey(music, "previous", InputConstants.KEY_J);
+        mediaKey(music, "play-pause", InputConstants.KEY_K);
+        mediaKey(music, "next", InputConstants.KEY_N);
         ClientCommandRegistrationCallback.EVENT.register((d, access) -> d.register(ClientCommands.literal("halo")
             .then(ClientCommands.literal("gui").executes(c -> { openGui = true; return 1; }))
             .then(ClientCommands.literal("toggle").executes(c -> { cfg.on = !cfg.on; save(); return 1; }))
+            .then(ClientCommands.literal("play").executes(c -> { Spotify.control("play-pause"); return 1; }))
+            .then(ClientCommands.literal("next").executes(c -> { Spotify.control("next"); return 1; }))
+            .then(ClientCommands.literal("prev").executes(c -> { Spotify.control("previous"); return 1; }))
             .then(ClientCommands.literal("status").executes(c -> { c.getSource().sendFeedback(Component.literal(Spotify.status
                 + (Translate.problem.isEmpty() ? "" : ". " + Translate.problem))); return 1; }))));
+    }
+
+    /** A key, changeable in Minecraft's Controls screen, that controls the player. */
+    private static void mediaKey(KeyMapping.Category category, String action, int code) {
+        KeyMapping key = KeyMappingHelper.registerKeyMapping(
+            new KeyMapping("key.versehalo." + action, InputConstants.Type.KEYBOARD, code, category));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (key.consumeClick()) Spotify.control(action);
+        });
     }
 
     private void draw(GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {

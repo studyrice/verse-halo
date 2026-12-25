@@ -3,13 +3,14 @@
 <img src="src/main/resources/assets/versehalo/icon.png" width="128" alt="Verse Halo icon">
 
 A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
-Current version: 2.0.0.
+Current version: 2.2.0.
 
 ## Features
 - Lyrics that face you, from your own .lrc files or eight online sources, with word highlighting and emphasis on held or stretched-out words
 - English translation under Korean, Japanese and Chinese lines, from Google, Gemini, Claude, OpenAI or DeepL
 - Smooth highlighting and motion, round corners, and a song card that slides in on each new song
 - Album colors from the cover art, words that fly in, and sparks on the word being sung
+- Play, pause and skip from the game, and see the upcoming songs (needs Spicetify)
 - Song card with cover art, title, artist and a time bar, laid out horizontally or vertically
 - Song card colors for text, time bar and background, with adjustable or no background box
 - Colors (including custom), chroma, glow, outline, shadow, backdrop, wavy and bounce
@@ -31,8 +32,19 @@ Install Fabric Loader, then put the jar and Fabric API in your mods folder. Remo
 
 No Spotify login, developer app or Premium needed.
 
+## Queue (optional)
+The **Music** tab can list the next songs from the Spotify desktop app, with or without Premium.
+It needs [Spicetify](https://spicetify.app), a third-party tool that changes the Spotify app, so it can conflict
+with Spotify's terms. With Spicetify already set up, run this from the repo folder:
+
+    sh spicetify/install.sh
+
+The script sends song names to the mod over port 47811 on your own computer only.
+After a Spotify update you may need to run `spicetify apply` again.
+
 ## Use
 - `/halo gui` opens settings
+- Music keys: **J** previous, **K** play or pause, **N** next. Change them in Minecraft's Controls screen, or use the **Music** tab or `/halo prev`, `/halo play`, `/halo next`
 - Song card options are in the **Song card** tab (scroll for more). "Custom" uses the Red, Green and Blue sliders in **Color**
 - `/halo toggle` turns lyrics on or off
 - `/halo status` shows what is wrong if nothing appears

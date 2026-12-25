@@ -20,6 +20,9 @@ try {
 } catch { Send @{ error = "$_" }; exit 1 }
 
 $lastKey = ''; $tries = 0; $lastArt = ''
+# the mod writes "play-pause", "next" or "previous" here
+$commands = New-Object IO.StreamReader([Console]::OpenStandardInput())
+$command = $commands.ReadLineAsync()
 while ($true) {
     try {
         $s = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1
@@ -58,5 +61,20 @@ while ($true) {
             Send $msg
         }
     } catch { Send @{ error = "$_" } }
-    Start-Sleep -Milliseconds 1000
+    # waits a second, or less if a command arrives
+    if ($command.Wait(1000)) {
+        $action = $command.Result
+        if ($null -eq $action) { exit }
+        try {
+            if ($s) {
+                $op = switch ($action) {
+                    'play-pause' { $s.TryTogglePlayPauseAsync() }
+                    'next' { $s.TrySkipNextAsync() }
+                    'previous' { $s.TrySkipPreviousAsync() }
+                }
+                if ($op) { $null = Await $op ([bool]) }
+            }
+        } catch { Send @{ error = "$_" } }
+        $command = $commands.ReadLineAsync()
+    }
 }

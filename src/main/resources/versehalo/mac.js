@@ -12,7 +12,7 @@ function read(name) {
     const track = app.currentTrack
     const spotify = name === 'Spotify'
     const out = {
-        title: track.name(), artist: track.artist(), playing: state === 'playing',
+        app: name, title: track.name(), artist: track.artist(), playing: state === 'playing',
         position: Math.round(app.playerPosition() * 1000),
         duration: Math.floor(spotify ? track.duration() / 1000 : track.duration()),
         at: Date.now()
