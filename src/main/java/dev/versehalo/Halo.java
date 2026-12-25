@@ -98,6 +98,7 @@ public class Halo implements ClientModInitializer {
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         boolean cardControls = true, nextCard = true;
+        boolean romanizeLyrics = true, romanizeQueue = true;
         int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
         int placement = 0; // 0 set side, 1 scattered, 2 where you look
         int translator = 0; // index into Translate.NAMES
@@ -174,7 +175,7 @@ public class Halo implements ClientModInitializer {
         if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
         double fov = fov(mc);
         if (cfg.hideZoom && fov < mc.options.fov().get() * 0.7) return;
-        if (cfg.translate && (s.lines() != scanned || System.currentTimeMillis() > rescan)) {
+        if ((cfg.translate || cfg.romanizeLyrics) && (s.lines() != scanned || System.currentTimeMillis() > rescan)) {
             scanned = s.lines(); // scanning the whole song is too slow to do every frame
             rescan = System.currentTimeMillis() + 5000;
             Translate.song(scanned);
@@ -227,8 +228,16 @@ public class Halo implements ClientModInitializer {
 
     private int height(Lrc.Line line) {
         int h = layout(line.text()).rows().size() * rowPitch();
+        for (String below : under(line)) h += layout(below).rows().size() * 9;
+        return h;
+    }
+
+    /** What goes under a line: how it sounds in Latin letters, then what it means. */
+    private static List<String> under(Lrc.Line line) {
+        String latin = cfg.romanizeLyrics ? Translate.romanized(line.text()) : null;
         String english = cfg.translate ? Translate.get(line.text()) : null;
-        return english == null ? h : h + layout(english).rows().size() * 9;
+        if (latin == null) return english == null ? List.of() : List.of(english);
+        return english == null ? List.of(latin) : List.of(latin, english);
     }
 
     /** Where a line goes right now. It stays there, or with follow view on is worked out again every frame. */
@@ -302,7 +311,8 @@ public class Halo implements ClientModInitializer {
         int[] art = cfg.cover ? UpNext.art : null;
         int size = art == null ? 0 : 64;
         String header = next.millis() > 0 ? "Up next  " + clock(next.millis()) : "Up next";
-        int headerW = mc.font.width(header), titleW = mc.font.width(next.title()), artistW = mc.font.width(next.artist());
+        String title = queueText(next.title()), artist = queueText(next.artist());
+        int headerW = mc.font.width(header), titleW = mc.font.width(title), artistW = mc.font.width(artist);
         int textW = cfg.card ? Math.max(headerW, Math.max(titleW, artistW)) + 10 : 0, block = cfg.card ? 36 : 0;
         boolean wide = cfg.card && cfg.wide;
         int space = wide && art != null ? 6 : 0;
@@ -323,8 +333,8 @@ public class Halo implements ClientModInitializer {
             int text = palette(cfg.cardText);
             g.text(mc.font, header, wide ? textX + 5 : (w - headerW) / 2, textY + 3,
                 0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor)), true);
-            g.text(mc.font, next.title(), wide ? textX + 5 : (w - titleW) / 2, textY + 14, 0xFF000000 | text, true);
-            g.text(mc.font, next.artist(), wide ? textX + 5 : (w - artistW) / 2, textY + 24, 0xBB000000 | text, true);
+            g.text(mc.font, title, wide ? textX + 5 : (w - titleW) / 2, textY + 14, 0xFF000000 | text, true);
+            g.text(mc.font, artist, wide ? textX + 5 : (w - artistW) / 2, textY + 24, 0xBB000000 | text, true);
         }
         if (art != null) {
             g.pose().translate(wide ? 0 : (w - size) / 2f, wide ? (h - size) / 2f : 0);
@@ -332,6 +342,9 @@ public class Halo implements ClientModInitializer {
         }
         g.pose().popMatrix();
     }
+
+    /** A queued song's title or artist, romanized if asked for and ready. */
+    static String queueText(String text) { return cfg.romanizeQueue ? Translate.latin(text) : text; }
 
     private static void background(GuiGraphicsExtractor g, boolean wide, int w, int h, int textX, int textY, int textW, int block, float px) {
         if (!cfg.cardBack) return;
@@ -572,10 +585,9 @@ public class Halo implements ClientModInitializer {
                 x += width + mc.font.width(" ");
             }
         }
-        String english = cfg.translate ? Translate.get(line.text()) : null;
-        if (english != null) {
-            double y = -rows.size() * rowPitch() * unit;
-            for (Row row : layout(english).rows()) {
+        double y = -rows.size() * rowPitch() * unit;
+        for (String below : under(line)) {
+            for (Row row : layout(below).rows()) {
                 subtitle(g, mc, a.raised(y + (1 - alpha) * 0.3), row.text(), alpha);
                 y -= 9 * unit;
             }

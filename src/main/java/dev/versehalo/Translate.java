@@ -8,7 +8,10 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** English translations of Korean, Japanese and Chinese lines, from Google or a service the user has a key for. */
+/**
+ * English translations of Korean, Japanese and Chinese lines, from Google or a service the user has a key for,
+ * and their romanization, from Google.
+ */
 final class Translate {
     static final String[] NAMES = {"Google", "Gemini", "Claude", "OpenAI", "DeepL"};
     private static final int GOOGLE = 0, GEMINI = 1, CLAUDE = 2, OPENAI = 3, DEEPL = 4;
@@ -19,11 +22,26 @@ final class Translate {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> Spotify.daemon(r, "versehalo-translate"));
     private static final Map<String, String> DONE = new ConcurrentHashMap<>();
     private static final Set<String> ASKED = ConcurrentHashMap.newKeySet();
+    private static final Map<String, String> LATIN = new ConcurrentHashMap<>();
+    private static final Set<String> ASKED_LATIN = ConcurrentHashMap.newKeySet();
     private static final long[] pausedUntil = new long[NAMES.length];
     static volatile String problem = "";
     static Path dir; // where the key files are
 
     static String get(String text) { return DONE.get(text); }
+
+    static String romanized(String text) { return LATIN.get(text); }
+
+    /** Romanized if that is ready, asking for it the first time; otherwise the text as it is. */
+    static String latin(String text) {
+        String done = LATIN.get(text);
+        if (done != null) return done;
+        if (ASKED_LATIN.add(text)) { // asked once, so a failure is not retried every frame
+            String from = language(text, "zh-CN");
+            if (from != null) EXEC.execute(() -> romanize(List.of(text), from));
+        }
+        return text;
+    }
 
     static Path keyFile(int service) {
         return dir.resolve("versehalo-" + NAMES[service].toLowerCase(Locale.ROOT) + "-key.txt");
@@ -33,6 +51,8 @@ final class Translate {
     static void reset() {
         DONE.clear();
         ASKED.clear();
+        LATIN.clear();
+        ASKED_LATIN.clear();
         Arrays.fill(pausedUntil, 0);
         problem = "";
     }
@@ -51,19 +71,65 @@ final class Translate {
     private static void scan(List<Lrc.Line> lines) {
         // kana means Japanese, so its kanji-only lines are not mistaken for Chinese
         String lang = lines.stream().anyMatch(line -> kana(line.text())) ? "ja" : "zh-CN";
-        Map<String, List<String>> fresh = new HashMap<>(); // by language
+        Map<String, List<String>> fresh = new HashMap<>(), sounds = new HashMap<>(); // by language
         for (Lrc.Line line : lines) {
-            String text = line.text();
-            String from = has(text, Character.UnicodeScript.HANGUL) ? "ko"
-                : kana(text) || has(text, Character.UnicodeScript.HAN) ? lang : null;
-            if (from != null && ASKED.add(text)) fresh.computeIfAbsent(from, k -> new ArrayList<>()).add(text);
+            String text = line.text(), from = language(text, lang);
+            if (from == null) continue;
+            if (Halo.cfg.translate && ASKED.add(text)) fresh.computeIfAbsent(from, k -> new ArrayList<>()).add(text);
+            if (Halo.cfg.romanizeLyrics && ASKED_LATIN.add(text)) sounds.computeIfAbsent(from, k -> new ArrayList<>()).add(text);
         }
-        // lines go together so each is translated with its neighbours as context
-        fresh.forEach((from, texts) -> {
-            for (int i = 0; i < texts.size(); i += 50) { // DeepL takes 50 at most
-                fetch(texts.subList(i, Math.min(texts.size(), i + 50)), from);
-            }
+        // romanized first: it is one quick service. Lines go together, 50 at a time as DeepL takes no more
+        sounds.forEach((from, texts) -> {
+            for (List<String> part : parts(texts))
+                if (!romanize(part, from)) ASKED_LATIN.removeAll(part); // try again at the next scan
         });
+        fresh.forEach((from, texts) -> {
+            for (List<String> part : parts(texts)) fetch(part, from);
+        });
+    }
+
+    private static List<List<String>> parts(List<String> texts) {
+        List<List<String>> out = new ArrayList<>();
+        for (int i = 0; i < texts.size(); i += 50) out.add(texts.subList(i, Math.min(texts.size(), i + 50)));
+        return out;
+    }
+
+    /** The language to ask for, or null if the text is not Korean, Japanese or Chinese. */
+    private static String language(String text, String hanOnly) {
+        if (has(text, Character.UnicodeScript.HANGUL)) return "ko";
+        if (kana(text)) return "ja";
+        return has(text, Character.UnicodeScript.HAN) ? hanOnly : null;
+    }
+
+    private static boolean romanize(List<String> texts, String from) {
+        if (System.currentTimeMillis() < pausedUntil[GOOGLE]) return false;
+        try {
+            var r = HTTP.send(google("rm", texts, from).build(), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() != 200) {
+                pausedUntil[GOOGLE] = System.currentTimeMillis() + 600_000;
+                return false;
+            }
+            String[] latin = sound(r.body()).split("\n");
+            if (latin.length == texts.size() || texts.size() == 1) {
+                for (int i = 0; i < texts.size(); i++) {
+                    String line = texts.size() == 1 ? String.join(" ", latin).strip() : latin[i].strip();
+                    if (!line.isEmpty()) LATIN.put(texts.get(i), line);
+                }
+                return true;
+            }
+            for (String text : texts) if (!romanize(List.of(text), from)) return false; // lines came back merged
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    /** The source text in Latin letters: the fourth item of the entries in the first list. */
+    static String sound(String body) {
+        StringBuilder all = new StringBuilder();
+        for (JsonElement piece : JsonParser.parseString(body).getAsJsonArray().get(0).getAsJsonArray()) {
+            JsonArray p = piece.getAsJsonArray();
+            if (p.size() > 3 && !p.get(3).isJsonNull()) all.append(p.get(3).getAsString());
+        }
+        return all.toString().strip();
     }
 
     private static boolean kana(String s) {
@@ -169,18 +235,22 @@ final class Translate {
                 json.addProperty("context", String.join("\n", texts));
                 body = json.toString();
             }
-            default -> { // ponytail: unofficial free endpoint; if Google closes it, a key is the way
-                url = "https://translate.googleapis.com/translate_a/single";
-                headers = new String[0];
-                body = "client=gtx&dt=t&tl=en&sl=" + from + "&q="
-                    + URLEncoder.encode(String.join("\n", texts), StandardCharsets.UTF_8);
-            }
+            default -> { return google("t", texts, from).build(); }
         }
         var request = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(60))
-            .header("Content-Type", service == GOOGLE ? "application/x-www-form-urlencoded" : "application/json")
+            .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (headers.length > 0) request.headers(headers);
+        request.headers(headers);
         return request.build();
+    }
+
+    /** ponytail: unofficial free endpoint; if Google closes it, a key is the way. "t" translates, "rm" romanizes. */
+    private static HttpRequest.Builder google(String want, List<String> texts, String from) {
+        return HttpRequest.newBuilder(URI.create("https://translate.googleapis.com/translate_a/single"))
+            .timeout(java.time.Duration.ofSeconds(60))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .POST(HttpRequest.BodyPublishers.ofString("client=gtx&dt=" + want + "&tl=en&sl=" + from + "&q="
+                + URLEncoder.encode(String.join("\n", texts), StandardCharsets.UTF_8)));
     }
 
     /** Gemini's {"parts": [{"text": ...}]}. */

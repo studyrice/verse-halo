@@ -3,10 +3,11 @@
 <img src="src/main/resources/assets/versehalo/icon.png" width="128" alt="Verse Halo icon">
 
 A client-side Fabric mod for Minecraft 26.3 that floats synced lyrics around you.
-Current version: 2.3.1.
+Current version: 2.4.0.
 
 ## Features
 - Lyrics that face you, from your own .lrc files or eight online sources, with word highlighting and emphasis on held or stretched-out words
+- Romanized Korean, Japanese and Chinese, for lyrics and queued songs, each with its own switch
 - English translation under Korean, Japanese and Chinese lines, from Google, Gemini, Claude, OpenAI or DeepL
 - Smooth highlighting and motion, round corners, and a song card that slides in on each new song
 - Album colors from the cover art, words that fly in, and sparks on the word being sung
@@ -71,3 +72,4 @@ A source that is down or has no synced lyrics for the song is skipped.
 Song titles and artists are sent to the lyric services, one after another until one has the song.
 That includes NetEase, QQ Music and Kugou, which are in China. CJK lyric lines are sent to the translator you pick, and to Google Translate (a free, unofficial address that
 could stop working) if that one fails or none is picked.
+Romanizing also uses that Google address, for lyric lines and queued song names; both switches are in the **Translation** tab.

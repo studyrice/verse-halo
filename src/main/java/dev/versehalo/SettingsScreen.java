@@ -107,6 +107,8 @@ final class SettingsScreen extends Screen {
                 String prefix = new String[] {"", "", "sk-ant-", "sk-", ""}[service];
                 yield List.of(
                     toggle("Translation", () -> c.translate, () -> c.translate = !c.translate),
+                    toggle("Romanized lyrics", () -> c.romanizeLyrics, () -> c.romanizeLyrics = !c.romanizeLyrics),
+                    toggle("Romanized queue", () -> c.romanizeQueue, () -> c.romanizeQueue = !c.romanizeQueue),
                     cycle("Translator", Translate.NAMES, () -> c.translator, v -> { c.translator = v; note = ""; Translate.reset(); }),
                     button("API key", () -> service == 0 ? "Not needed" : saved(Translate.keyFile(service)), () -> {}),
                     button("Copy your key, then", () -> "Import", () -> {
@@ -297,7 +299,8 @@ final class SettingsScreen extends Screen {
         }
         for (int i = 0; i < songs.size(); i++) {
             UpNext.Song next = songs.get(i);
-            String song = (i + 1) + ". " + next.title() + (next.artist().isEmpty() ? "" : " - " + next.artist());
+            String song = (i + 1) + ". " + Halo.queueText(next.title())
+                + (next.artist().isEmpty() ? "" : " - " + Halo.queueText(next.artist()));
             if (font.width(song) > width) {
                 while (!song.isEmpty() && font.width(song + "...") > width)
                     song = song.substring(0, song.offsetByCodePoints(song.length(), -1));
