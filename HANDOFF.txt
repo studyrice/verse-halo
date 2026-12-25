@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 2.3.0)
+VERSE HALO - notes for the next AI assistant (current version 2.3.1)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -36,7 +36,9 @@ stretched words like "muuuch") are type-checked, not yet built or run here.
 2.2.0 adds the queue: spicetify/versehalo-queue.js (in Spotify) sends it to UpNext.java over a
 localhost WebSocket, port 47811. The user already uses Spicetify and has no Premium.
 playerctl can't do it (their Spotify reports HasTrackList false). Not yet tried inside Spotify.
-2.3.0 (next-song card, clickable card buttons) is type-checked, not yet built or run.
+2.3.0 (next-song card, clickable card buttons) works on the user's PC (screenshot).
+The user runs BetterScreens, which uses GUI Scale 3 in the inventory and 2 otherwise.
+2.3.1 keeps the card still when that happens; type-checked, not yet built or run.
 The assistant only type-checks against hand-made stand-ins for Minecraft and Fabric,
 as its sandbox can't download those.
 Translators and the lyric sources added in 1.24.0: never run against the live services.

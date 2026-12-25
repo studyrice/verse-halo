@@ -30,6 +30,10 @@ public class Halo implements ClientModInitializer {
     static Config cfg = new Config();
     static volatile boolean moved, openEdit;
     static int boxX, boxY, boxW, boxH; // where the card was last drawn
+    // The HUD's size and GUI Scale, read only while no screen is open. Some mods (BetterScreens) switch
+    // the scale for their screens while the HUD behind is still drawn at the normal one.
+    private static int hudW, hudH;
+    private static float hudScale;
 
     static boolean overCard(double x, double y) {
         return x >= boxX && x <= boxX + boxW && y >= boxY && y <= boxY + boxH;
@@ -128,7 +132,7 @@ public class Halo implements ClientModInitializer {
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof EditScreen || screen instanceof SettingsScreen) return;
             ScreenMouseEvents.allowMouseClick(screen).register((open, e) ->
-                e.button() != InputConstants.MOUSE_BUTTON_LEFT || !pressButton(e.x(), e.y()));
+                e.button() != InputConstants.MOUSE_BUTTON_LEFT || !pressButton(e.x() * hudW / width, e.y() * hudW / width));
         });
         ClientCommandRegistrationCallback.EVENT.register((d, access) -> d.register(ClientCommands.literal("halo")
             .then(ClientCommands.literal("gui").executes(c -> { openGui = true; return 1; }))
@@ -155,6 +159,11 @@ public class Halo implements ClientModInitializer {
         // opened here, a frame later, so closing chat does not close it again
         if (openGui) { openGui = false; mc.gui.setScreen(new SettingsScreen()); }
         if (!cfg.on || s == null || mc.player == null) return;
+        if (mc.gui.screen() == null || hudScale == 0) {
+            hudW = g.guiWidth();
+            hudH = g.guiHeight();
+            hudScale = (float) mc.getWindow().getGuiScale();
+        }
         if (!s.id().equals(songId)) { // measurements are redone per song, so a font change is picked up
             songId = s.id(); songSince = System.nanoTime(); anchors.clear(); lifts.clear(); WRAPS.clear(); GLYPHS.clear();
         }
@@ -182,7 +191,7 @@ public class Halo implements ClientModInitializer {
         rgt = new Vec3(-cy, 0, -sy);
         up = new Vec3(-sy * sp, cp, cy * sp);
         eye = view.isFirstPerson() ? head : head.subtract(fwd.scale(4));
-        focal = g.guiHeight() / 2.0 / Math.tan(Math.toRadians(fov) / 2);
+        focal = hudH / 2.0 / Math.tan(Math.toRadians(fov) / 2);
 
         unit = PIXEL * cfg.size / 100.0;
         long t = s.now() + cfg.offset;
@@ -307,7 +316,7 @@ public class Halo implements ClientModInitializer {
         int y = bottom ? boxY - (int) (h * small + gap * scale) : boxY + boxH + (int) (gap * scale);
 
         g.pose().pushMatrix();
-        g.pose().translate(Math.clamp(x, 0, Math.max(0, g.guiWidth() - (int) (w * small))) + slide, y);
+        g.pose().translate(Math.clamp(x, 0, Math.max(0, hudW - (int) (w * small))) + slide, y);
         g.pose().scale(small);
         if (cfg.card) {
             background(g, wide, w, h, textX, textY, textW, block, px);
@@ -348,20 +357,20 @@ public class Halo implements ClientModInitializer {
         int textY = wide ? (Math.max(size, block) - block) / 2 : art ? size + 2 : 0;
         int w = wide ? size + gap + textW : Math.max(size, textW);
         int h = wide ? Math.max(size, block) : cfg.card ? textY + block : size;
-        float scale = cfg.cardScale / 100f * UI_SCALE / (float) mc.getWindow().getGuiScale();
+        float scale = cfg.cardScale / 100f * UI_SCALE / hudScale;
         boxW = (int) (w * scale);
         boxH = (int) (h * scale);
         if (cfg.cardX >= 0) { // dragged in the editor
-            boxX = (int) (cfg.cardX * g.guiWidth());
-            boxY = (int) (cfg.cardY * g.guiHeight());
+            boxX = (int) (cfg.cardX * hudW);
+            boxY = (int) (cfg.cardY * hudH);
         } else {
-            boxX = cfg.corner % 2 == 1 ? g.guiWidth() - boxW - 6 : 6;
-            boxY = cfg.corner >= 2 ? g.guiHeight() - boxH - 48 : 6;
+            boxX = cfg.corner % 2 == 1 ? hudW - boxW - 6 : 6;
+            boxY = cfg.corner >= 2 ? hudH - boxH - 48 : 6;
         }
         // a wider card must not hang off the screen where a narrower one was dragged
-        boxX = Math.clamp(boxX, 0, Math.max(0, g.guiWidth() - boxW - 4));
-        boxY = Math.clamp(boxY, 0, Math.max(0, g.guiHeight() - boxH - 4));
-        boolean right = boxX + boxW / 2 > g.guiWidth() / 2, bottom = boxY > g.guiHeight() / 2;
+        boxX = Math.clamp(boxX, 0, Math.max(0, hudW - boxW - 4));
+        boxY = Math.clamp(boxY, 0, Math.max(0, hudH - boxH - 4));
+        boolean right = boxX + boxW / 2 > hudW / 2, bottom = boxY > hudH / 2;
 
         g.pose().pushMatrix();
         float left = 1 - Math.clamp((System.nanoTime() - songSince) / 450e6f, 0f, 1f); // a new song slides in
@@ -764,10 +773,10 @@ public class Halo implements ClientModInitializer {
         Vec3 d = p.subtract(eye);
         double z = d.dot(fwd);
         if (z < 1) return null; // behind you
-        double x = g.guiWidth() * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal;
-        double y = g.guiHeight() * (0.5 + cfg.shiftY) - d.dot(up) / z * focal;
+        double x = hudW * (0.5 + cfg.shiftX) + d.dot(rgt) / z * focal;
+        double y = hudH * (0.5 + cfg.shiftY) - d.dot(up) / z * focal;
         float scale = (float) (focal / z * unit) * grow;
-        if (x < -width * scale || x > g.guiWidth() + width * scale) return null; // off screen
+        if (x < -width * scale || x > hudW + width * scale) return null; // off screen
         g.pose().pushMatrix();
         g.pose().translate((float) x, (float) y);
         g.pose().scale(scale);
