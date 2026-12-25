@@ -168,7 +168,7 @@ final class Spotify {
         return 0xFF000000 | r / n << 16 | g / n << 8 | b / n;
     }
 
-    private static int[] download(String url) {
+    static int[] download(String url) {
         try {
             var c = URI.create(url).toURL().openConnection();
             c.setConnectTimeout(3000);

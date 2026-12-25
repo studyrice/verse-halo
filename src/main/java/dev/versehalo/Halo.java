@@ -10,6 +10,8 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.KeyMapping;
@@ -62,11 +64,13 @@ public class Halo implements ClientModInitializer {
     private static final Map<String, Layout> WRAPS = new HashMap<>();
     private static final Map<String, Glyphs> GLYPHS = new HashMap<>();
     private static java.lang.reflect.Method cameraMethod, fovMethod;
-    private int[] artSeen, uploaded, accentArt;
+    private int[] accentArt;
     private static int accent = -1; // the cover's strongest color, or -1 if it has none
-    private static final Identifier COVER = Identifier.fromNamespaceAndPath("versehalo", "cover");
     private static final int BLOCKS = 24; // detail of the pixel style
-    private final List<int[]> artRects = new ArrayList<>();
+    private final Cover cover = new Cover("cover"), nextCover = new Cover("next_cover");
+    // where the card's media buttons were last drawn, in card units from the card's corner
+    private static float buttonsX, buttonsY, buttonScale;
+    private static long buttonsDrawn;
 
     /** Where a line sits, and which way its rows stack. */
     private record Anchor(Vec3 pos, Vec3 up) {
@@ -89,6 +93,7 @@ public class Halo implements ClientModInitializer {
         boolean albumColor = true, flyIn = true, sparks = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
+        boolean cardControls = true, nextCard = true;
         int cardText = 8, barColor = 1, backColor = 0, backAlpha = 55;
         int placement = 0; // 0 set side, 1 scattered, 2 where you look
         int translator = 0; // index into Translate.NAMES
@@ -119,6 +124,12 @@ public class Halo implements ClientModInitializer {
         mediaKey(music, "previous", InputConstants.KEY_J);
         mediaKey(music, "play-pause", InputConstants.KEY_K);
         mediaKey(music, "next", InputConstants.KEY_N);
+        // the mouse is free whenever a screen such as chat is open, so the card's buttons work there
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            if (screen instanceof EditScreen || screen instanceof SettingsScreen) return;
+            ScreenMouseEvents.allowMouseClick(screen).register((open, e) ->
+                e.button() != InputConstants.MOUSE_BUTTON_LEFT || !pressButton(e.x(), e.y()));
+        });
         ClientCommandRegistrationCallback.EVENT.register((d, access) -> d.register(ClientCommands.literal("halo")
             .then(ClientCommands.literal("gui").executes(c -> { openGui = true; return 1; }))
             .then(ClientCommands.literal("toggle").executes(c -> { cfg.on = !cfg.on; save(); return 1; }))
@@ -240,16 +251,98 @@ public class Halo implements ClientModInitializer {
         return new Anchor(head.add(-Math.sin(turn) * far, cfg.height + (above ? 2 : 0), Math.cos(turn) * far), UPRIGHT);
     }
 
+    /** Acts on a click if it landed on one of the card's buttons. */
+    private static boolean pressButton(double x, double y) {
+        if (System.nanoTime() - buttonsDrawn > 200_000_000) return false; // not on screen
+        double across = (x - boxX) / buttonScale - buttonsX, down = (y - boxY) / buttonScale - buttonsY;
+        if (down < 0 || down > 13 || Math.abs(across) > 39) return false;
+        Spotify.control(across < -13 ? "previous" : across > 13 ? "next" : "play-pause");
+        return true;
+    }
+
+    /** Previous, play or pause, and next, centred on x. */
+    private static void buttons(GuiGraphicsExtractor g, float x, float y, boolean playing, int color, float px) {
+        round(g, x - 29, y + 3, 1.5f, 7, 0.5f, color, px);
+        triangle(g, x - 27, y + 3, 6, 7, false, color, px);
+        if (playing) {
+            round(g, x - 3.5f, y + 2, 2.5f, 9, 1, color, px);
+            round(g, x + 1, y + 2, 2.5f, 9, 1, color, px);
+        } else triangle(g, x - 3, y + 2, 8, 9, true, color, px);
+        triangle(g, x + 21, y + 3, 6, 7, true, color, px);
+        round(g, x + 27.5f, y + 3, 1.5f, 7, 0.5f, color, px);
+    }
+
+    /** A triangle pointing left or right, drawn in screen pixels so its sides are smooth. */
+    private static void triangle(GuiGraphicsExtractor g, float x, float y, float w, float h, boolean right, int color, float px) {
+        int x0 = Math.round(x * px), columns = Math.round(w * px);
+        float middle = (y + h / 2) * px;
+        g.pose().pushMatrix();
+        g.pose().scale(1 / px);
+        for (int i = 0; i < columns; i++) {
+            float half = h * px / 2 * (right ? columns - i : i + 1) / columns;
+            g.fill(x0 + i, Math.round(middle - half), x0 + i + 1, Math.round(middle + half), color);
+        }
+        g.pose().popMatrix();
+    }
+
+    /** The song that plays next, in the same style as the card but smaller, under or over it. */
+    private void nextCard(GuiGraphicsExtractor g, Minecraft mc, float scale, int gap, boolean right, boolean bottom, float slide) {
+        List<UpNext.Song> queue = UpNext.songs;
+        if (queue.isEmpty()) return;
+        UpNext.Song next = queue.get(0);
+        int[] art = cfg.cover ? UpNext.art : null;
+        int size = art == null ? 0 : 64;
+        String header = next.millis() > 0 ? "Up next  " + clock(next.millis()) : "Up next";
+        int headerW = mc.font.width(header), titleW = mc.font.width(next.title()), artistW = mc.font.width(next.artist());
+        int textW = cfg.card ? Math.max(headerW, Math.max(titleW, artistW)) + 10 : 0, block = cfg.card ? 36 : 0;
+        boolean wide = cfg.card && cfg.wide;
+        int space = wide && art != null ? 6 : 0;
+        int textX = wide ? size + space : (Math.max(size, textW) - textW) / 2;
+        int textY = wide ? (Math.max(size, block) - block) / 2 : art != null ? size + 2 : 0;
+        int w = wide ? size + space + textW : Math.max(size, textW);
+        int h = wide ? Math.max(size, block) : cfg.card ? textY + block : size;
+        if (w == 0) return;
+        float small = scale * 0.7f, px = cfg.cardScale / 100f * UI_SCALE * 0.7f;
+        int x = right ? boxX + boxW - (int) (w * small) : boxX;
+        int y = bottom ? boxY - (int) (h * small + gap * scale) : boxY + boxH + (int) (gap * scale);
+
+        g.pose().pushMatrix();
+        g.pose().translate(Math.clamp(x, 0, Math.max(0, g.guiWidth() - (int) (w * small))) + slide, y);
+        g.pose().scale(small);
+        if (cfg.card) {
+            background(g, wide, w, h, textX, textY, textW, block, px);
+            int text = palette(cfg.cardText);
+            g.text(mc.font, header, wide ? textX + 5 : (w - headerW) / 2, textY + 3,
+                0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor)), true);
+            g.text(mc.font, next.title(), wide ? textX + 5 : (w - titleW) / 2, textY + 14, 0xFF000000 | text, true);
+            g.text(mc.font, next.artist(), wide ? textX + 5 : (w - artistW) / 2, textY + 24, 0xBB000000 | text, true);
+        }
+        if (art != null) {
+            g.pose().translate(wide ? 0 : (w - size) / 2f, wide ? (h - size) / 2f : 0);
+            nextCover.draw(g, mc, art, size);
+        }
+        g.pose().popMatrix();
+    }
+
+    private static void background(GuiGraphicsExtractor g, boolean wide, int w, int h, int textX, int textY, int textW, int block, float px) {
+        if (!cfg.cardBack) return;
+        int back = cfg.backAlpha * 255 / 100 << 24 | backColor();
+        if (wide) round(g, -4, -4, w + 8, h + 8, 7, back, px);
+        else round(g, textX, textY, textW, block, 6, back, px);
+    }
+
     private void card(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s) {
         boolean art = cfg.cover && s.art() != null;
         String[] credit = s.credit().isEmpty() ? new String[0] : s.credit().split("\n");
         int size = art ? 64 : 0;
         boolean bar = cfg.card && cfg.timeBar && s.duration() > 0;
         boolean wide = cfg.card && cfg.wide; // cover on the left, everything else beside it
-        int block = !cfg.card ? 0 : bar ? 42 : 24; // height of title, artist and time bar
+        boolean controls = cfg.card && cfg.cardControls;
+        int info = !cfg.card ? 0 : bar ? 42 : 24; // height of title, artist and time bar
+        int block = info + (controls ? 14 : 0);
         int titleW = mc.font.width(s.title()), artistW = mc.font.width(s.artist());
         int textW = cfg.card ? Math.max(Math.max(titleW, artistW) + 10,
-            bar ? wide ? 150 : 100 : 0) : 0;
+            Math.max(bar ? wide ? 150 : 100 : 0, controls ? 80 : 0)) : 0;
         int gap = wide && art ? 6 : 0;
         int textX = wide ? size + gap : (Math.max(size, textW) - textW) / 2;
         int textY = wide ? (Math.max(size, block) - block) / 2 : art ? size + 2 : 0;
@@ -272,21 +365,25 @@ public class Halo implements ClientModInitializer {
 
         g.pose().pushMatrix();
         float left = 1 - Math.clamp((System.nanoTime() - songSince) / 450e6f, 0f, 1f); // a new song slides in
-        g.pose().translate(boxX + left * left * left * (boxW + 10) * (right ? 1 : -1), boxY);
+        float slide = left * left * left * (boxW + 10) * (right ? 1 : -1);
+        g.pose().translate(boxX + slide, boxY);
         g.pose().scale(scale);
         float px = cfg.cardScale / 100f * UI_SCALE; // screen pixels per card unit
         if (cfg.card) {
-            if (cfg.cardBack) {
-                int back = cfg.backAlpha * 255 / 100 << 24 | backColor();
-                if (wide) round(g, -4, -4, w + 8, h + 8, 7, back, px);
-                else round(g, textX, textY, textW, block, 6, back, px);
-            }
+            background(g, wide, w, h, textX, textY, textW, block, px);
             int text = palette(cfg.cardText);
             int titleX = wide ? textX + 5 : (w - titleW) / 2;
             int artistX = wide ? textX + 5 : (w - artistW) / 2;
             g.text(mc.font, s.title(), titleX, textY + 3, 0xFF000000 | text, true);
             g.text(mc.font, s.artist(), artistX, textY + 13, 0xBB000000 | text, true);
             if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text, px);
+            if (controls) {
+                buttonsX = textX + textW / 2f;
+                buttonsY = textY + info;
+                buttonScale = scale;
+                buttonsDrawn = System.nanoTime();
+                buttons(g, buttonsX, buttonsY, s.playing(), 0xFF000000 | text, px);
+            }
         }
         // source credit, required by Spicy Lyrics; stays on even with the song card off
         int y = bottom ? -credit.length * 10 - 4 : h + 6;
@@ -296,18 +393,10 @@ public class Halo implements ClientModInitializer {
         }
         if (art) {
             g.pose().translate(wide ? 0 : (w - size) / 2f, wide ? (h - size) / 2f : 0);
-            if (cfg.hdCover) {
-                if (s.art() != uploaded) upload(mc, uploaded = s.art());
-                int n = Spotify.ART;
-                g.pose().scale((float) size / n);
-                g.blit(RenderPipelines.GUI_TEXTURED, COVER, 0, 0, 0f, 0f, n, n, n, n);
-            } else {
-                g.pose().scale((float) size / BLOCKS);
-                if (s.art() != artSeen) rects(artSeen = s.art());
-                for (int[] r : artRects) g.fill(r[0], r[1], r[2], r[3], r[4]);
-            }
+            cover.draw(g, mc, s.art(), size);
         }
         g.pose().popMatrix();
+        if (cfg.nextCard) nextCard(g, mc, scale, credit.length * 10 + 12, right, bottom, slide);
     }
 
     private static void timeBar(GuiGraphicsExtractor g, Minecraft mc, Spotify.Song s, int x, int y, int w, int text, float px) {
@@ -351,37 +440,58 @@ public class Halo implements ClientModInitializer {
         return art[(y * step + step / 2) * Spotify.ART + x * step + step / 2] & 0xFFE0E0E0 | 0x101010;
     }
 
-    /** One texture per song, replacing the last one. */
-    private static void upload(Minecraft mc, int[] art) {
-        NativeImage image = new NativeImage(Spotify.ART, Spotify.ART, false);
-        int n = Spotify.ART, r = n / 12;
-        for (int i = 0; i < art.length; i++) {
-            double dx = Math.max(0, Math.abs(i % n + 0.5 - n / 2.0) - (n / 2.0 - r));
-            double dy = Math.max(0, Math.abs(i / n + 0.5 - n / 2.0) - (n / 2.0 - r));
-            int solid = (int) (255 * Math.clamp(r + 0.5 - Math.hypot(dx, dy), 0, 1));
-            image.setPixel(i % n, i / n, solid << 24 | art[i] & 0xFFFFFF);
-        }
-        mc.getTextureManager().register(COVER, new DynamicTexture(() -> "versehalo cover", image));
-    }
+    /** Draws one card's cover art, preparing it only when the picture changes. */
+    private static final class Cover {
+        private final Identifier id;
+        private int[] uploaded, grouped;
+        private final List<int[]> rects = new ArrayList<>();
 
-    /** Groups similar neighbouring pixels into {x1, y1, x2, y2, colour}, once per song. */
-    private void rects(int[] art) {
-        artRects.clear();
-        int n = BLOCKS, step = Spotify.ART / BLOCKS;
-        Map<String, int[]> open = new HashMap<>();
-        for (int y = 0; y < n; y++) {
-            for (int x = 0; x < n; ) {
-                int color = block(art, x, y, step), end = x + 1;
-                while (end < n && block(art, end, y, step) == color) end++;
-                String key = x + "," + end + "," + color;
-                int[] above = open.get(key);
-                if (above != null && above[3] == y) above[3]++;
-                else {
-                    int[] r = {x, y, end, y + 1, color};
-                    artRects.add(r);
-                    open.put(key, r);
+        Cover(String name) { id = Identifier.fromNamespaceAndPath("versehalo", name); }
+
+        void draw(GuiGraphicsExtractor g, Minecraft mc, int[] art, int size) {
+            if (cfg.hdCover) {
+                if (art != uploaded) upload(mc, uploaded = art);
+                int n = Spotify.ART;
+                g.pose().scale((float) size / n);
+                g.blit(RenderPipelines.GUI_TEXTURED, id, 0, 0, 0f, 0f, n, n, n, n);
+            } else {
+                g.pose().scale((float) size / BLOCKS);
+                if (art != grouped) group(grouped = art);
+                for (int[] r : rects) g.fill(r[0], r[1], r[2], r[3], r[4]);
+            }
+        }
+
+        private void upload(Minecraft mc, int[] art) {
+            int n = Spotify.ART, r = n / 12; // rounded corners
+            NativeImage image = new NativeImage(n, n, false);
+            for (int i = 0; i < art.length; i++) {
+                double dx = Math.max(0, Math.abs(i % n + 0.5 - n / 2.0) - (n / 2.0 - r));
+                double dy = Math.max(0, Math.abs(i / n + 0.5 - n / 2.0) - (n / 2.0 - r));
+                int solid = (int) (255 * Math.clamp(r + 0.5 - Math.hypot(dx, dy), 0, 1));
+                image.setPixel(i % n, i / n, solid << 24 | art[i] & 0xFFFFFF);
+            }
+            mc.getTextureManager().register(id, new DynamicTexture(() -> "versehalo cover", image));
+        }
+
+        /** Groups similar neighbouring pixels into {x1, y1, x2, y2, colour}. */
+        private void group(int[] art) {
+            rects.clear();
+            int n = BLOCKS, step = Spotify.ART / BLOCKS;
+            Map<String, int[]> open = new HashMap<>();
+            for (int y = 0; y < n; y++) {
+                for (int x = 0; x < n; ) {
+                    int color = block(art, x, y, step), end = x + 1;
+                    while (end < n && block(art, end, y, step) == color) end++;
+                    String key = x + "," + end + "," + color;
+                    int[] above = open.get(key);
+                    if (above != null && above[3] == y) above[3]++;
+                    else {
+                        int[] r = {x, y, end, y + 1, color};
+                        rects.add(r);
+                        open.put(key, r);
+                    }
+                    x = end;
                 }
-                x = end;
             }
         }
     }

@@ -90,6 +90,8 @@ final class SettingsScreen extends Screen {
                 toggle("Song card", () -> c.card, () -> c.card = !c.card),
                 toggle("Horizontal layout", () -> c.wide, () -> c.wide = !c.wide),
                 toggle("Time bar", () -> c.timeBar, () -> c.timeBar = !c.timeBar),
+                toggle("Media buttons", () -> c.cardControls, () -> c.cardControls = !c.cardControls),
+                toggle("Next song card", () -> c.nextCard, () -> c.nextCard = !c.nextCard),
                 cycle("Text color", Halo.COLOR_NAMES, () -> c.cardText, v -> c.cardText = v),
                 cycle("Time bar color", Halo.COLOR_NAMES, () -> c.barColor, v -> { c.barColor = v; c.albumColor = false; }),
                 toggle("Background box", () -> c.cardBack, () -> c.cardBack = !c.cardBack),
@@ -287,14 +289,15 @@ final class SettingsScreen extends Screen {
 
     /** The queue, under the music buttons. */
     private void upNext(GuiGraphicsExtractor g, int x, int y, int width) {
-        List<String> songs = UpNext.songs;
+        List<UpNext.Song> songs = UpNext.songs;
         label(g, "Up next", x, y, TEXT);
         if (songs.isEmpty()) {
             label(g, !UpNext.problem.isEmpty() ? UpNext.problem
                 : UpNext.connected ? "Nothing queued" : "Needs the Spicetify script (see README)", x, y + 12, MUTED);
         }
         for (int i = 0; i < songs.size(); i++) {
-            String song = (i + 1) + ". " + songs.get(i);
+            UpNext.Song next = songs.get(i);
+            String song = (i + 1) + ". " + next.title() + (next.artist().isEmpty() ? "" : " - " + next.artist());
             if (font.width(song) > width) {
                 while (!song.isEmpty() && font.width(song + "...") > width)
                     song = song.substring(0, song.offsetByCodePoints(song.length(), -1));

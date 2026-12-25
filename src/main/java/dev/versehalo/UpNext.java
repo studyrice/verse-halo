@@ -12,7 +12,10 @@ import java.util.*;
  */
 final class UpNext {
     private static final int PORT = 47811;
-    static volatile List<String> songs = List.of();
+    record Song(String title, String artist, String image, long millis) {}
+    static volatile List<Song> songs = List.of();
+    static volatile int[] art; // the first song's cover, or null
+    private static String artId = "";
     static volatile boolean connected;
     static volatile String problem = "";
 
@@ -25,6 +28,8 @@ final class UpNext {
                 catch (Exception e) {} // dropped or not Spotify: wait for the next one
                 connected = false;
                 songs = List.of();
+                art = null;
+                artId = "";
             }
         } catch (IOException e) { problem = "Queue port " + PORT + " is in use"; }
     }
@@ -58,8 +63,26 @@ final class UpNext {
             if (data.length < length || (type & 15) == 8) return; // cut off, or closing
             if ((type & 15) != 1) continue; // not text
             for (int i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
-            songs = new String(data, StandardCharsets.UTF_8).lines().limit(8).toList();
+            songs = new String(data, StandardCharsets.UTF_8).lines().limit(8).map(UpNext::song).toList();
+            loadArt(songs.isEmpty() ? "" : songs.get(0).image);
         }
+    }
+
+    /** "title, artist, cover, length" separated by tabs. */
+    private static Song song(String line) {
+        String[] f = Arrays.copyOf(line.split("\t", -1), 4);
+        for (int i = 0; i < 4; i++) if (f[i] == null) f[i] = "";
+        return new Song(f[0], f[1], f[2], f[3].matches("\\d{1,12}") ? Long.parseLong(f[3]) : 0);
+    }
+
+    private static void loadArt(String image) {
+        // only an id from Spotify's own image server is accepted, never some other address
+        String id = image.substring(image.lastIndexOf(':') + 1);
+        if (!image.startsWith("spotify:image:") || !id.matches("[A-Za-z0-9]+")) id = "";
+        if (id.equals(artId)) return;
+        artId = id;
+        art = null;
+        if (!id.isEmpty()) art = Spotify.download("https://i.scdn.co/image/" + id);
     }
 
     private static String line(InputStream in) throws IOException {
