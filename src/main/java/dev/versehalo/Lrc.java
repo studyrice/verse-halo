@@ -12,7 +12,9 @@ public final class Lrc {
     /** A timed piece of a word; chars excludes spaces. */
     public record Syl(int chars, long start, long end) {}
     public record Line(long start, long end, String text, List<Syl> syls) {}
-    private static final Pattern STAMP = Pattern.compile("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]");
+    private static final String TIME = "(\\d{1,4}):(\\d{1,2}(?:\\.\\d{1,6})?)"; // bounded: the file is from a stranger
+    private static final Pattern STAMP = Pattern.compile("\\[" + TIME + "\\]");
+    private static final Pattern WORD_TIME = Pattern.compile("\\s*<" + TIME + ">\\s*"); // "enhanced" LRC
     private static final Pattern CREDIT = Pattern.compile("^(作词|作曲|编曲|制作人|詞|曲)\\s*[:：].*"); // Chinese sites add these
 
     public static List<Line> parse(String lrc) {
@@ -26,7 +28,7 @@ public final class Lrc {
                 times.add(Long.parseLong(m.group(1)) * 60000 + Math.round(Double.parseDouble(m.group(2)) * 1000));
                 end = m.end();
             }
-            String text = s.substring(end).strip();
+            String text = WORD_TIME.matcher(s.substring(end)).replaceAll(" ").strip();
             if (!CREDIT.matcher(text).matches()) for (long t : times) raw.add(new Line(t, 0, text, List.of()));
         }
         raw.sort(Comparator.comparingLong(Line::start));
@@ -41,7 +43,9 @@ public final class Lrc {
     public static List<Line> ttml(String xml) throws Exception {
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); // the file is from a stranger
-        var doc = factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        var builder = factory.newDocumentBuilder();
+        builder.setErrorHandler(new org.xml.sax.helpers.DefaultHandler()); // still throws, without printing
+        var doc = builder.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
         List<Line> out = new ArrayList<>();
         NodeList rows = doc.getElementsByTagName("p");
         for (int i = 0; i < rows.getLength(); i++) {

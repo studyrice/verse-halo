@@ -70,6 +70,9 @@ public class Halo implements ClientModInitializer {
     private static java.lang.reflect.Method cameraMethod, fovMethod;
     private int[] accentArt;
     private static int accent = -1; // the cover's strongest color, or -1 if it has none
+    private static int mood = -1; // the song's mood color, or -1 if none stands out
+    private List<Lrc.Line> moodLines;
+    private long moodAt;
     private static final int BLOCKS = 24; // detail of the pixel style
     private final Cover cover = new Cover("cover"), nextCover = new Cover("next_cover");
     // where the card's media buttons were last drawn, in card units from the card's corner
@@ -94,7 +97,7 @@ public class Halo implements ClientModInitializer {
         int position = 0, corner = 0, dim = 35, spacing = 8, cardScale = 100;
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
-        boolean albumColor = true, flyIn = true, sparks = true;
+        boolean albumColor = true, moodColor = true, flyIn = true, sparks = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         boolean cardControls = true, nextCard = true;
@@ -111,7 +114,11 @@ public class Halo implements ClientModInitializer {
     }
 
     static void save() {
-        try { Files.writeString(cfgFile, GSON.toJson(cfg)); }
+        try { // written beside and moved over, so a crash can't leave half a file (which would reset every setting)
+            Path next = cfgFile.resolveSibling("versehalo.json.tmp");
+            Files.writeString(next, GSON.toJson(cfg));
+            Files.move(next, cfgFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        }
         catch (Exception e) { Spotify.status = "Could not save settings"; }
     }
 
@@ -171,6 +178,12 @@ public class Halo implements ClientModInitializer {
 
         if (moved) { moved = false; anchors.clear(); }
         if (s.art() != accentArt) { accentArt = s.art(); accent = accentArt == null ? -1 : accent(accentArt); }
+        // read again now and then, as translations of the lines arrive
+        if (s.lines() != moodLines || System.currentTimeMillis() > moodAt) {
+            moodLines = s.lines();
+            moodAt = System.currentTimeMillis() + 5000;
+            mood = mood(moodLines);
+        }
         card(g, mc, s);
         if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
         double fov = fov(mc);
@@ -708,8 +721,22 @@ public class Halo implements ClientModInitializer {
         }
     }
 
-    /** The lyric colour: the cover's if asked for and it has one, else the chosen one. */
-    static int color() { return fromAlbum() ? accent : palette(cfg.color); }
+    /** The lyric colour: the song's mood, else the cover's, else the chosen one. */
+    static int color() { return fromMood() ? mood : fromAlbum() ? accent : palette(cfg.color); }
+
+    private static boolean fromMood() { return cfg.moodColor && mood >= 0; }
+
+    private static int mood(List<Lrc.Line> lines) {
+        List<String> texts = new ArrayList<>();
+        long sung = 0;
+        for (Lrc.Line line : lines) {
+            if (line.text().isEmpty()) continue;
+            String english = Translate.get(line.text());
+            texts.add(english != null ? english : line.text());
+            sung += line.end() - line.start();
+        }
+        return Mood.color(texts, sung);
+    }
 
     private static boolean fromAlbum() { return cfg.albumColor && accent >= 0; }
 
@@ -753,7 +780,7 @@ public class Halo implements ClientModInitializer {
         float glow = level == 0 ? 0 : alpha * (level == 1 ? 0.14f : level == 2 ? 0.2f : 0.28f) * (1 - edge);
         if (glow + edge > 0) ring(g, mc, text, x, y, argb(glow + edge, shade(color, glow / (glow + edge))));
         int pale = (color >> 1 & 0x7F7F7F) + 0x7F7F7F; // halfway to white
-        g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : fromAlbum() || Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
+        g.text(mc.font, text, x, y, argb(alpha, cfg.chroma ? pale : !cfg.tint ? 0xFFFFFF : fromMood() || fromAlbum() || Math.floorMod(cfg.color, COLOR_NAMES.length) < COLORS.length ? pale : color), cfg.shadow);
     }
 
     private static int shade(int rgb, float k) {

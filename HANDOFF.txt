@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 2.4.0)
+VERSE HALO - notes for the next AI assistant (current version 2.5.0)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -19,6 +19,9 @@ SettingsScreen.java custom sidebar menu; keys and .lrc text are imported from th
 EditScreen.java     drag to move card and lyrics, scroll to resize
 Translate.java      English under Korean/Japanese/Chinese (Google gtx by default; Gemini, Claude, OpenAI, DeepL with a key)
 Lrc.java            LRC and TTML parsing, line and syllable records
+Mood.java           lyric color from the words of the song (word lists, no audio)
+UpNext.java         queue from the Spicetify script, over a localhost WebSocket
+src/test            SelfTest.java: checks without the game, run by "gradlew build"
 resources/versehalo smtc.ps1 (Windows helper), mac.js (macOS helper)
 
 HOW SONGS ARE DETECTED
@@ -40,6 +43,14 @@ playerctl can't do it (their Spotify reports HasTrackList false). Not yet tried 
 The user runs BetterScreens, which uses GUI Scale 3 in the inventory and 2 otherwise.
 2.3.1 keeps the card still when that happens. 2.4.0 adds romanization (Google dt=rm), never run
 against the live service. Both are type-checked, not yet run.
+The user then confirmed romanization shows up in game.
+2.4.1 is an audit release: crash on a malformed imported timestamp, stalled web requests,
+a skipped song blocking the next one's lyrics, cover art limits, atomic settings save,
+owner-only key files. Checks pass outside Gradle; the Gradle selfTest task has not been run yet.
+To verify without Minecraft: compile against stand-ins and compare the game method
+references (javap) with the latest released jar.
+2.5.0 adds mood colors (on by default, overrides album colors when a mood stands out).
+Not yet run. The word lists are a first guess; tune them from what the user reports.
 The assistant only type-checks against hand-made stand-ins for Minecraft and Fabric,
 as its sandbox can't download those.
 Translators and the lyric sources added in 1.24.0: never run against the live services.
@@ -49,6 +60,12 @@ macOS song detection: never run.
 DELIVERING A VERSION
 Zip the repo files (new ones too) at the top level, with no wrapping folder, as
 verse-halo-X.Y.Z.zip. publish.sh is not in the repo and has not been seen by the assistant.
+
+OPEN AFTER THE AUDIT
+- Halo.java is large (drawing, card, placement, config, commands). Split it when it can be tried in game.
+- loom_version is a SNAPSHOT and the Gradle download has no checksum (distributionSha256Sum).
+- CI actions are pinned to version tags, not commit hashes.
+- If every lyric source fails (offline), there is no retry until the song or source changes.
 
 KNOWN LIMITS
 - 26.3 uses SDL: left mouse button is 1. Use InputConstants, never a literal number.

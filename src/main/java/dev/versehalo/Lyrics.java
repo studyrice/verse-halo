@@ -6,6 +6,8 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /** Finds synced lyrics: the user's own .lrc files first, then the online sources. */
 final class Lyrics {
@@ -32,8 +34,8 @@ final class Lyrics {
         return dir.resolve("versehalo-lyrics").resolve(name.substring(0, Math.min(name.length(), 80)) + ".lrc");
     }
 
-    /** The chosen source is tried first, then all the others. */
-    static Found find(String trackId, String title, String artist, long seconds) {
+    /** The chosen source is tried first, then all the others, for as long as the song is wanted. */
+    static Found find(String trackId, String title, String artist, long seconds, BooleanSupplier wanted) {
         for (Path own : new Path[] {file(title, artist), lrc(title)}) {
             Found mine = attempt(q -> found(Lrc.parse(Files.readString(own)), "your .lrc file"), null);
             if (mine != null) return mine; // missing, unreadable or not synced: look further
@@ -41,7 +43,7 @@ final class Lyrics {
         Query q = new Query(trackId, title, artist, seconds);
         int chosen = Math.floorMod(Halo.cfg.lyricSource, NAMES.length);
         Found found = chosen == 0 ? null : attempt(SOURCES[chosen - 1], q);
-        for (int i = 0; found == null && i < SOURCES.length; i++)
+        for (int i = 0; found == null && i < SOURCES.length && wanted.getAsBoolean(); i++)
             if (i != chosen - 1) found = attempt(SOURCES[i], q);
         return found == null ? NONE : found;
     }
@@ -57,12 +59,18 @@ final class Lyrics {
 
     private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
 
+    /** A request's own timeout stops at the headers; this covers the whole answer. */
+    static HttpResponse<String> send(HttpClient client, HttpRequest request, int seconds) throws Exception {
+        var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try { return pending.get(seconds, TimeUnit.SECONDS); }
+        finally { pending.cancel(true); } // does nothing once it has finished
+    }
+
     /** The body at a web address, or null if the server has nothing. Headers come in name, value pairs. */
     private static String text(String url, String... headers) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/2.4")
-            .timeout(java.time.Duration.ofSeconds(8));
+        var request = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "VerseHalo/2.4");
         if (headers.length > 0) request.headers(headers);
-        var r = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        var r = send(HTTP, request.build(), 8);
         return r.statusCode() == 200 ? r.body() : null;
     }
 
@@ -150,8 +158,9 @@ final class Lyrics {
         for (JsonElement e : answer.getAsJsonObject("data").getAsJsonObject("song").getAsJsonArray("itemlist")) {
             JsonObject s = e.getAsJsonObject();
             // this search gives no length, so the artist has to match instead
-            if (!same(q.title, 0, s.get("name").getAsString(), 0)
-                    || !plain(q.artist).contains(plain(s.get("singer").getAsString()))) continue;
+            String singer = plain(s.get("singer").getAsString());
+            if (!same(q.title, 0, s.get("name").getAsString(), 0) || singer.isEmpty()
+                    || !plain(q.artist).contains(singer)) continue;
             JsonObject lyric = json("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&g_tk=5381&songmid="
                 + enc(s.get("mid").getAsString()), "Referer", "https://y.qq.com/");
             return found(Lrc.parse(decode(lyric.get("lyric").getAsString())), "QQ Music");

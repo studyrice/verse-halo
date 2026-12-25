@@ -62,13 +62,10 @@ final class Spotify {
 
     /** Runs the Windows or macOS helper and reads it line by line, restarting it if it stops. */
     private static void run(boolean mac) {
+        Path script = null;
         while (true) {
             try {
-                Path script = Files.createTempFile("versehalo", mac ? ".js" : ".ps1");
-                script.toFile().deleteOnExit();
-                try (var in = Spotify.class.getResourceAsStream(mac ? "/versehalo/mac.js" : "/versehalo/smtc.ps1")) {
-                    Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
-                }
+                if (script == null || !Files.exists(script)) script = unpack(mac ? "mac.js" : "smtc.ps1");
                 String[] command = mac ? new String[] {"/usr/bin/osascript", "-l", "JavaScript", script.toString()}
                     : new String[] {"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString()};
                 helper = new ProcessBuilder(command)
@@ -80,6 +77,15 @@ final class Spotify {
             } catch (Exception e) { status = "Error: " + e.getMessage(); }
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
         }
+    }
+
+    private static Path unpack(String name) throws java.io.IOException {
+        Path script = Files.createTempFile("versehalo", name.substring(name.indexOf('.')));
+        script.toFile().deleteOnExit();
+        try (var in = Spotify.class.getResourceAsStream("/versehalo/" + name)) {
+            Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return script;
     }
 
     private static void update(JsonObject j) {
@@ -108,7 +114,7 @@ final class Spotify {
                 String trackId = j.has("trackId") ? j.get("trackId").getAsString() : "";
                 LOADER.execute(() -> {
                     if (!id.equals(wanted)) return; // already skipped past
-                    Lyrics.Found result = Lyrics.find(trackId, title, artist, seconds);
+                    Lyrics.Found result = Lyrics.find(trackId, title, artist, seconds, () -> id.equals(wanted));
                     if (id.equals(wanted)) loaded = result;
                 });
             }
@@ -168,23 +174,36 @@ final class Spotify {
         return 0xFF000000 | r / n << 16 | g / n << 8 | b / n;
     }
 
+    private static final int MAX_ART_BYTES = 10_000_000, MAX_ART_PIXELS = 4096 * 4096;
+
     static int[] download(String url) {
         try {
-            var c = URI.create(url).toURL().openConnection();
+            var uri = URI.create(url);
+            if (!List.of("http", "https", "file").contains(uri.getScheme())) return null;
+            var c = uri.toURL().openConnection();
             c.setConnectTimeout(3000);
             c.setReadTimeout(3000);
-            try (var in = c.getInputStream()) { return cover(in.readAllBytes()); }
+            try (var in = c.getInputStream()) {
+                byte[] bytes = in.readNBytes(MAX_ART_BYTES + 1); // a file address could be endless
+                return bytes.length > MAX_ART_BYTES ? null : cover(bytes);
+            }
         } catch (Exception e) { return null; } // no art: just the title
     }
 
-    private static int[] cover(byte[] bytes) {
-        try {
-            var img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
-            int[] px = new int[ART * ART];
-            for (int y = 0; y < ART; y++)
-                for (int x = 0; x < ART; x++)
-                    px[y * ART + x] = average(img, x, y);
-            return px;
+    static int[] cover(byte[] bytes) {
+        try (var in = javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            var reader = javax.imageio.ImageIO.getImageReaders(in).next();
+            try {
+                reader.setInput(in);
+                // the size is checked first: a tiny file can unpack into gigabytes
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_ART_PIXELS) return null;
+                var img = reader.read(0);
+                int[] px = new int[ART * ART];
+                for (int y = 0; y < ART; y++)
+                    for (int x = 0; x < ART; x++)
+                        px[y * ART + x] = average(img, x, y);
+                return px;
+            } finally { reader.dispose(); }
         } catch (Exception e) { return null; }
     }
 }

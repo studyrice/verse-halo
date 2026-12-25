@@ -53,3 +53,11 @@ jar {
 }
 
 // configure the maven publication
+
+// plain Java checks with no test library, run by "build"
+tasks.register('selfTest', JavaExec) {
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.versehalo.SelfTest'
+}
+test { enabled = false }
+check.dependsOn selfTest

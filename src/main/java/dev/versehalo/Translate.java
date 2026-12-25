@@ -104,7 +104,7 @@ final class Translate {
     private static boolean romanize(List<String> texts, String from) {
         if (System.currentTimeMillis() < pausedUntil[GOOGLE]) return false;
         try {
-            var r = HTTP.send(google("rm", texts, from).build(), HttpResponse.BodyHandlers.ofString());
+            var r = Lyrics.send(HTTP, google("rm", texts, from).build(), 60);
             if (r.statusCode() != 200) {
                 pausedUntil[GOOGLE] = System.currentTimeMillis() + 600_000;
                 return false;
@@ -119,7 +119,10 @@ final class Translate {
             }
             for (String text : texts) if (!romanize(List.of(text), from)) return false; // lines came back merged
             return true;
-        } catch (Exception e) { return false; }
+        } catch (Exception e) {
+            pausedUntil[GOOGLE] = System.currentTimeMillis() + 30_000; // probably offline
+            return false;
+        }
     }
 
     /** The source text in Latin letters: the fourth item of the entries in the first list. */
@@ -156,7 +159,7 @@ final class Translate {
         if (System.currentTimeMillis() < pausedUntil[service]) return null;
         try {
             String key = service == GOOGLE ? "" : Files.readString(keyFile(service)).strip();
-            var r = HTTP.send(request(service, key, texts, from), HttpResponse.BodyHandlers.ofString());
+            var r = Lyrics.send(HTTP, request(service, key, texts, from), 60);
             if (r.statusCode() != 200) {
                 pausedUntil[service] = System.currentTimeMillis() + 600_000; // bad key or rate limit
                 problem = NAMES[service] + " translation failed (" + r.statusCode() + ")";
@@ -179,7 +182,10 @@ final class Translate {
             }
             return single;
         } catch (NoSuchFileException e) { problem = "No " + NAMES[service] + " key saved"; }
-        catch (Exception e) { problem = NAMES[service] + " translation failed"; } // no details: they could hold the key
+        catch (Exception e) {
+            pausedUntil[service] = System.currentTimeMillis() + 30_000; // probably offline
+            problem = NAMES[service] + " translation failed"; // no details: they could hold the key
+        }
         return null;
     }
 
@@ -237,8 +243,7 @@ final class Translate {
             }
             default -> { return google("t", texts, from).build(); }
         }
-        var request = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(60))
-            .header("Content-Type", "application/json")
+        var request = HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body));
         request.headers(headers);
         return request.build();
@@ -247,7 +252,6 @@ final class Translate {
     /** ponytail: unofficial free endpoint; if Google closes it, a key is the way. "t" translates, "rm" romanizes. */
     private static HttpRequest.Builder google(String want, List<String> texts, String from) {
         return HttpRequest.newBuilder(URI.create("https://translate.googleapis.com/translate_a/single"))
-            .timeout(java.time.Duration.ofSeconds(60))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString("client=gtx&dt=" + want + "&tl=en&sl=" + from + "&q="
                 + URLEncoder.encode(String.join("\n", texts), StandardCharsets.UTF_8)));

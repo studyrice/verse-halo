@@ -3,6 +3,7 @@ package dev.versehalo;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.function.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -58,8 +59,9 @@ final class SettingsScreen extends Screen {
                 toggle("Hide when zoomed", () -> c.hideZoom, () -> c.hideZoom = !c.hideZoom),
                 slider("Earlier by (ms)", -3000, 3000, 50, () -> c.offset, v -> c.offset = v));
             case 1 -> List.of(
+                toggle("Mood colors", () -> c.moodColor, () -> c.moodColor = !c.moodColor),
                 toggle("Album colors", () -> c.albumColor, () -> c.albumColor = !c.albumColor),
-                cycle("Color", Halo.COLOR_NAMES, () -> c.color, v -> { c.color = v; c.albumColor = false; }),
+                cycle("Color", Halo.COLOR_NAMES, () -> c.color, v -> { c.color = v; c.albumColor = c.moodColor = false; }),
                 toggle("Color the text", () -> c.tint, () -> c.tint = !c.tint),
                 toggle("Chroma", () -> c.chroma, () -> c.chroma = !c.chroma),
                 slider("Red", 0, 255, 1, () -> c.red, v -> { c.red = v; custom(); }),
@@ -184,6 +186,8 @@ final class SettingsScreen extends Screen {
         }
         try {
             Files.writeString(file, key);
+            try { Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------")); }
+            catch (UnsupportedOperationException windows) {} // the user folder is already private there
             changed.run();
             note = "Key imported";
         } catch (Exception e) { note = "Could not save the key"; }
@@ -202,6 +206,7 @@ final class SettingsScreen extends Screen {
         Halo.cfg.tint = true;
         Halo.cfg.chroma = false;
         Halo.cfg.albumColor = false;
+        Halo.cfg.moodColor = false;
     }
 
     private int left() { return ((int) (width / zoom) - W) / 2; }
