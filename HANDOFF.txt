@@ -1,4 +1,4 @@
-VERSE HALO - notes for the next AI assistant (current version 2.7.0)
+VERSE HALO - notes for the next AI assistant (current version 2.8.0)
 
 WHAT IT IS
 Client-side Fabric mod, Minecraft 26.3, Java 25. Synced lyrics float in the world.
@@ -55,6 +55,8 @@ Not yet run. The word lists are a first guess; tune them from what the user repo
 Not yet seen in game; watch frame rate, overlap of the bars with long times, and glow strength.
 2.7.0 reworks the settings menu: hover help, < > on choices, now-playing panel, scrollbar,
 sliding rows. Not yet seen in game.
+2.8.0 adds the Menu tab (theme, accent, opacity, corners, size, position, sidebar side,
+animations, help, now playing, reset). Not yet seen in game.
 The assistant only type-checks against hand-made stand-ins for Minecraft and Fabric,
 as its sandbox can't download those.
 Translators and the lyric sources added in 1.24.0: never run against the live services.

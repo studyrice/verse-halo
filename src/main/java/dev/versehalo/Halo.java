@@ -100,6 +100,9 @@ public class Halo implements ClientModInitializer {
         boolean outline = true;
         boolean albumColor = true, moodColor = true, flyIn = true, sparks = true;
         boolean chorusPop = true, shrinkAway = true, cardGlow = true;
+        // the settings menu's own look
+        int uiTheme = 0, uiAccent = 0, uiOpacity = 94, uiRound = 6, uiSize = 100, uiX = 0, uiY = 0;
+        boolean uiSidebarRight = false, uiAnimate = true, uiHelp = true, uiNowPlaying = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         boolean cardControls = true, nextCard = true;

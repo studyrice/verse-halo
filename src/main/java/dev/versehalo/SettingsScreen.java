@@ -13,9 +13,20 @@ import net.minecraft.network.chat.Component;
 
 /** A sidebar of categories with rows of switches, choices and sliders. */
 final class SettingsScreen extends Screen {
-    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics", "Music"};
-    private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
-        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 248, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
+    private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics", "Music", "Menu"};
+    private static final int W = 400, H = 260, SIDE_W = 104, ROW_H = 22, SHOWN = 9, KNOB = 0xFFF2F3F7;
+    private static final String[] THEMES = {"Dark", "Black", "Slate", "Plum", "Light"};
+    // for each theme: panel, sidebar, row, hovered row, text, faint text, switch and slider track
+    private static final int[][] COLORS = {
+        {0x181A22, 0x111218, 0x232632, 0x2D3140, 0xF2F3F7, 0x9296A8, 0x4A4E5E},
+        {0x08080A, 0x000000, 0x15151A, 0x222229, 0xF2F2F2, 0x8A8A92, 0x3A3A42},
+        {0x2A323D, 0x222933, 0x37414F, 0x445061, 0xF4F7FB, 0xAAB4C3, 0x5A6678},
+        {0x221A2E, 0x1A1324, 0x31263F, 0x3E3150, 0xF6F0FF, 0xAD9CC4, 0x584870},
+        {0xF4F5F8, 0xE6E8EF, 0xFFFFFF, 0xDCE0EC, 0x1B1D26, 0x5F6476, 0xB9BECC}};
+    private static final String[] ACCENTS = java.util.stream.Stream.concat(
+        java.util.stream.Stream.of("Default", "Match lyrics"), Arrays.stream(Halo.COLOR_NAMES)).toArray(String[]::new);
+    private int accent, onAccent, panel, side, rowColor, hover, ink, muted, track;
+    private float atX = 0.5f, atY = 0.5f; // where the menu sits in the window
     private static final Runnable RELOAD = () -> Spotify.refetch = true; // look for lyrics again
     private static int tab;
     private int scroll;
@@ -160,11 +171,24 @@ final class SettingsScreen extends Screen {
                     () -> importKey(Lyrics.musixmatchKey(), "", 20, RELOAD)),
                 button("Delete the Musixmatch key", () -> "Remove",
                     () -> remove(Lyrics.musixmatchKey(), RELOAD)));
-            default -> List.of(
+            case 7 -> List.of(
                 button("Previous song", () -> "<<", () -> Spotify.control("previous")),
                 button("Play or pause", () -> Spotify.song != null && Spotify.song.playing() ? "Pause" : "Play",
                     () -> Spotify.control("play-pause")),
                 button("Next song", () -> ">>", () -> Spotify.control("next")));
+            default -> List.of(
+                cycle("Theme", THEMES, () -> c.uiTheme, v -> c.uiTheme = v),
+                cycle("Accent color", ACCENTS, () -> c.uiAccent, v -> c.uiAccent = v),
+                slider("Opacity %", 30, 100, 2, () -> c.uiOpacity, v -> c.uiOpacity = v),
+                slider("Corner roundness", 0, 12, 1, () -> c.uiRound, v -> c.uiRound = v),
+                slider("Menu size %", 60, 160, 5, () -> c.uiSize, v -> c.uiSize = v),
+                slider("Move left or right", -50, 50, 5, () -> c.uiX, v -> c.uiX = v),
+                slider("Move up or down", -50, 50, 5, () -> c.uiY, v -> c.uiY = v),
+                toggle("Sidebar on the right", () -> c.uiSidebarRight, () -> c.uiSidebarRight = !c.uiSidebarRight),
+                toggle("Animations", () -> c.uiAnimate, () -> c.uiAnimate = !c.uiAnimate),
+                toggle("Hover help", () -> c.uiHelp, () -> c.uiHelp = !c.uiHelp),
+                toggle("Now playing panel", () -> c.uiNowPlaying, () -> c.uiNowPlaying = !c.uiNowPlaying),
+                button("Reset menu look", () -> "Reset", SettingsScreen::resetLook));
         };
     }
 
@@ -224,6 +248,32 @@ final class SettingsScreen extends Screen {
         } catch (Exception e) { note = "Could not remove it"; }
     }
 
+    private static void resetLook() {
+        Halo.Config c = Halo.cfg, d = new Halo.Config();
+        c.uiTheme = d.uiTheme; c.uiAccent = d.uiAccent; c.uiOpacity = d.uiOpacity; c.uiRound = d.uiRound;
+        c.uiSize = d.uiSize; c.uiX = d.uiX; c.uiY = d.uiY; c.uiSidebarRight = d.uiSidebarRight;
+        c.uiAnimate = d.uiAnimate; c.uiHelp = d.uiHelp; c.uiNowPlaying = d.uiNowPlaying;
+    }
+
+    /** Picks up the chosen theme and accent. */
+    private void restyle() {
+        Halo.Config c = Halo.cfg;
+        int[] t = COLORS[Math.floorMod(c.uiTheme, COLORS.length)];
+        int alpha = Math.clamp(c.uiOpacity, 30, 100) * 255 / 100 << 24;
+        panel = alpha | t[0];
+        side = alpha | t[1];
+        rowColor = 0xFF000000 | t[2];
+        hover = 0xFF000000 | t[3];
+        ink = 0xFF000000 | t[4];
+        muted = 0xFF000000 | t[5];
+        track = 0xFF000000 | t[6];
+        int pick = Math.floorMod(c.uiAccent, ACCENTS.length);
+        int rgb = pick == 0 ? 0x3D5AFE : pick == 1 ? Halo.color() : Halo.palette(pick - 2);
+        accent = 0xFF000000 | rgb;
+        boolean bright = (rgb >> 16 & 255) * 3 + (rgb >> 8 & 255) * 6 + (rgb & 255) > 1500;
+        onAccent = bright ? 0xFF15161C : 0xFFFFFFFF;
+    }
+
     private static void custom() {
         Halo.cfg.color = Halo.COLOR_NAMES.length - 1;
         Halo.cfg.tint = true;
@@ -232,16 +282,20 @@ final class SettingsScreen extends Screen {
         Halo.cfg.moodColor = false;
     }
 
-    private int left() { return ((int) (width / zoom) - W) / 2; }
+    private int left() { return (int) (((int) (width / zoom) - W) * atX); }
 
-    private int top() { return ((int) (height / zoom) - H) / 2; }
+    private int top() { return (int) (((int) (height / zoom) - H) * atY); }
+
+    private int sideX() { return left() + (Halo.cfg.uiSidebarRight ? W - SIDE_W : 0); }
+
+    private int contentX() { return left() + (Halo.cfg.uiSidebarRight ? 8 : SIDE_W + 8); }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
     private void box(GuiGraphicsExtractor g, float x, float y, float w, float h, int color) {
-        Halo.round(g, x, y, w, h, Math.min(6, h / 2), color, px);
+        Halo.round(g, x, y, w, h, Math.min(Halo.cfg.uiRound, h / 2), color, px);
     }
 
     private void label(GuiGraphicsExtractor g, String text, int x, int y, int color) {
@@ -252,38 +306,43 @@ final class SettingsScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
         super.extractRenderState(g, mouseX, mouseY, delta);
         // same size at any GUI Scale, but never bigger than the window
-        zoom = Math.min(Halo.UI_SCALE / (float) minecraft.getWindow().getGuiScale(),
-            Math.min(width / (W + 8f), height / (H + 8f)));
+        restyle();
+        if (dragging == null) { // not while a slider is held, or the menu would move under the pointer
+            zoom = Math.min(Halo.UI_SCALE * Halo.cfg.uiSize / 100f / (float) minecraft.getWindow().getGuiScale(),
+                Math.min(width / (W + 8f), height / (H + 8f)));
+            atX = 0.5f + Halo.cfg.uiX / 100f;
+            atY = 0.5f + Halo.cfg.uiY / 100f;
+        }
         px = zoom * (float) minecraft.getWindow().getGuiScale();
         long now = System.nanoTime();
-        float glide = Math.min(1, (now - lastFrame) / 1e9f * 16);
+        float glide = Halo.cfg.uiAnimate ? Math.min(1, (now - lastFrame) / 1e9f * 16) : 1;
         lastFrame = now;
         tabAt += (tab - tabAt) * glide;
         shown += (1 - shown) * glide;
         int mx = (int) (mouseX / zoom), my = (int) (mouseY / zoom);
         g.pose().pushMatrix();
         g.pose().scale(zoom);
-        int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
-        box(g, x, y, W, H, PANEL);
-        box(g, x, y, SIDE_W, H, SIDE);
-        label(g, "VERSE HALO", x + 12, y + 12, TEXT);
+        int x = left(), y = top(), sx = sideX(), cx = contentX(), cw = W - SIDE_W - 16, right = cx + cw;
+        box(g, x, y, W, H, panel);
+        box(g, x, y, SIDE_W, H, side);
+        label(g, "VERSE HALO", sx + 12, y + 12, ink);
         float at = y + 34 + tabAt * 20;
-        box(g, x + 6, at, SIDE_W - 12, 18, ACCENT);
-        box(g, x + 2, at + 4, 2, 10, TEXT);
+        box(g, sx + 6, at, SIDE_W - 12, 18, accent);
+        box(g, sx + 2, at + 4, 2, 10, ink);
         for (int i = 0; i < TABS.length; i++) {
             int ty = y + 34 + i * 20;
-            if (i != tab && in(mx, my, x + 6, ty, SIDE_W - 12, 18)) box(g, x + 6, ty, SIDE_W - 12, 18, HOVER);
-            label(g, TABS[i], x + 13, ty + 5, i == tab ? TEXT : MUTED);
+            if (i != tab && in(mx, my, sx + 6, ty, SIDE_W - 12, 18)) box(g, sx + 6, ty, SIDE_W - 12, 18, hover);
+            label(g, TABS[i], sx + 13, ty + 5, i == tab ? onAccent : muted);
         }
-        label(g, TABS[tab], cx + 2, y + 12, TEXT);
-        label(g, "x", x + W - 16, y + 11, MUTED);
+        label(g, TABS[tab], cx + 2, y + 12, ink);
+        label(g, "x", right - 8, y + 11, muted);
         List<Row> all = rows(); // built once per frame: it checks the key files
         if (all.size() > SHOWN) { // scrollbar
             float track = SHOWN * ROW_H - 3, thumb = track * SHOWN / all.size();
-            box(g, x + W - 6, y + 30, 3, track, ROW);
-            box(g, x + W - 6, y + 30 + (track - thumb) * scroll / (all.size() - SHOWN), 3, thumb, ACCENT);
+            box(g, right + 2, y + 30, 3, track, rowColor);
+            box(g, right + 2, y + 30 + (track - thumb) * scroll / (all.size() - SHOWN), 3, thumb, accent);
         }
-        nowPlaying(g, x + 6, y + H - 38);
+        if (Halo.cfg.uiNowPlaying) nowPlaying(g, sx + 6, y + H - 38);
         String help = "";
         cx += Math.round((1 - shown) * 12);
 
@@ -293,41 +352,41 @@ final class SettingsScreen extends Screen {
             int ry = y + 30 + i * ROW_H, end = cx + cw - 8;
             boolean hovered = in(mx, my, cx, ry, cw, ROW_H - 3);
             if (hovered) help = HELP.getOrDefault(row.label(), "");
-            box(g, cx, ry, cw, ROW_H - 3, hovered ? HOVER : ROW);
-            label(g, row.label(), cx + 8, ry + 6, TEXT);
+            box(g, cx, ry, cw, ROW_H - 3, hovered ? hover : rowColor);
+            label(g, row.label(), cx + 8, ry + 6, ink);
             if (row.on() != null) { // switch
                 boolean on = row.on().getAsBoolean();
                 float to = on ? 1 : 0, was = knobs.getOrDefault(row.label(), to), slid = was + (to - was) * glide;
                 knobs.put(row.label(), slid);
-                box(g, end - 22, ry + 4, 22, 11, on ? ACCENT : 0xFF4A4E5E);
-                box(g, end - 20 + 11 * slid, ry + 6, 7, 7, TEXT);
+                box(g, end - 22, ry + 4, 22, 11, on ? accent : track);
+                box(g, end - 20 + 11 * slid, ry + 6, 7, 7, KNOB);
             } else if (row.get() != null) { // slider
                 int v = row.get().getAsInt(), from = end - 100;
                 int fill = (int) (100 * Math.clamp((v - row.min()) / (double) (row.max() - row.min()), 0, 1));
-                box(g, from, ry + 8, 100, 3, 0xFF4A4E5E);
-                box(g, from, ry + 8, Math.max(3, fill), 3, ACCENT);
-                box(g, from + fill - 4.5f, ry + 5, 9, 9, TEXT);
+                box(g, from, ry + 8, 100, 3, track);
+                box(g, from, ry + 8, Math.max(3, fill), 3, accent);
+                box(g, from + fill - 4.5f, ry + 5, 9, 9, KNOB);
                 String number = String.valueOf(v);
-                label(g, number, from - 8 - font.width(number), ry + 6, MUTED);
+                label(g, number, from - 8 - font.width(number), ry + 6, muted);
             } else {
                 String value = row.value().get();
                 int bw = buttonWidth(row, value);
-                box(g, end - bw, ry + 2, bw, 15, ACCENT);
-                label(g, value, end - bw / 2 - font.width(value) / 2, ry + 6, TEXT);
+                box(g, end - bw, ry + 2, bw, 15, accent);
+                label(g, value, end - bw / 2 - font.width(value) / 2, ry + 6, onAccent);
                 if (row.back() != null) { // a choice: it goes both ways
-                    label(g, "<", end - bw + 5, ry + 6, TEXT);
-                    label(g, ">", end - 5 - font.width(">"), ry + 6, TEXT);
+                    label(g, "<", end - bw + 5, ry + 6, onAccent);
+                    label(g, ">", end - 5 - font.width(">"), ry + 6, onAccent);
                 }
             }
         }
-        if (tab == 1) box(g, x + W - 44, y + 9, 18, 12, 0xFF000000 | Halo.color());
+        if (tab == 1) box(g, right - 36, y + 9, 18, 12, 0xFF000000 | Halo.color());
         // one line at the bottom: what just happened, else what the hovered row does, else about the tab
-        String hint = !note.isEmpty() ? note : !help.isEmpty() ? help
+        String hint = !note.isEmpty() ? note : Halo.cfg.uiHelp && !help.isEmpty() ? help
             : tab == 7 ? "Change keys in Options, Controls"
             : tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
             : tab == 5 ? (Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem)
             : all.stream().anyMatch(r -> r.back() != null) ? "Click < or > to step through choices" : "";
-        label(g, hint, x + SIDE_W + 10, y + H - 13, MUTED);
+        label(g, hint, contentX() + 2, y + H - 13, muted);
         if (tab == 7) upNext(g, cx + 2, y + 34 + rows.size() * ROW_H, cw - 4);
         g.pose().popMatrix();
     }
@@ -338,10 +397,10 @@ final class SettingsScreen extends Screen {
     private void nowPlaying(GuiGraphicsExtractor g, int x, int y) {
         Spotify.Song song = Spotify.song;
         if (song == null) return;
-        box(g, x, y, SIDE_W - 12, 32, ROW);
+        box(g, x, y, SIDE_W - 12, 32, rowColor);
         box(g, x + 4, y + 6, 2, 20, 0xFF000000 | Halo.color());
-        label(g, fit(song.title(), SIDE_W - 26), x + 10, y + 7, TEXT);
-        label(g, fit(song.artist(), SIDE_W - 26), x + 10, y + 18, MUTED);
+        label(g, fit(song.title(), SIDE_W - 26), x + 10, y + 7, ink);
+        label(g, fit(song.artist(), SIDE_W - 26), x + 10, y + 18, muted);
     }
 
     private String fit(String text, int width) {
@@ -354,22 +413,22 @@ final class SettingsScreen extends Screen {
     /** The queue, under the music buttons. */
     private void upNext(GuiGraphicsExtractor g, int x, int y, int width) {
         List<UpNext.Song> songs = UpNext.songs;
-        label(g, "Up next", x, y, TEXT);
+        label(g, "Up next", x, y, ink);
         if (songs.isEmpty()) {
             label(g, !UpNext.problem.isEmpty() ? UpNext.problem
-                : UpNext.connected ? "Nothing queued" : "Needs the Spicetify script (see README)", x, y + 12, MUTED);
+                : UpNext.connected ? "Nothing queued" : "Needs the Spicetify script (see README)", x, y + 12, muted);
         }
         for (int i = 0; i < songs.size(); i++) {
             UpNext.Song next = songs.get(i);
             String song = (i + 1) + ". " + Halo.queueText(next.title())
                 + (next.artist().isEmpty() ? "" : " - " + Halo.queueText(next.artist()));
-            label(g, fit(song, width), x, y + 12 + i * 11, MUTED);
+            label(g, fit(song, width), x, y + 12 + i * 11, muted);
         }
     }
 
     private void slide(Row row, double mouseX) {
         double mx = mouseX / zoom;
-        int from = left() + W - 16 - 100;
+        int from = contentX() + W - SIDE_W - 16 - 8 - 100;
         double at = Math.clamp((mx - from) / 100.0, 0.0, 1.0);
         row.set().accept(row.min() + (int) Math.round(at * (row.max() - row.min()) / row.step()) * row.step());
         Halo.moved = true;
@@ -378,11 +437,11 @@ final class SettingsScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         if (e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(e, doubleClick);
-        int x = left(), y = top(), cx = x + SIDE_W + 8, cw = W - SIDE_W - 16;
+        int y = top(), sx = sideX(), cx = contentX(), cw = W - SIDE_W - 16;
         double mx = e.x() / zoom, my = e.y() / zoom;
-        if (in(mx, my, x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
+        if (in(mx, my, cx + cw - 14, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)
-            if (in(mx, my, x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { if (tab != i) shown = 0; tab = i; scroll = 0; note = ""; return true; }
+            if (in(mx, my, sx + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { if (tab != i) shown = 0; tab = i; scroll = 0; note = ""; return true; }
         List<Row> rows = visible(rows());
         for (int i = 0; i < rows.size(); i++) {
             if (!in(mx, my, cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
