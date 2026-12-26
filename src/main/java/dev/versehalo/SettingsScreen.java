@@ -15,7 +15,7 @@ import net.minecraft.network.chat.Component;
 final class SettingsScreen extends Screen {
     private static final String[] TABS = {"General", "Color", "Effects", "Position", "Song card", "Translation", "Lyrics", "Music"};
     private static final int ACCENT = 0xFF3D5AFE, PANEL = 0xF0181A22, SIDE = 0xF0111218, ROW = 0xFF232632,
-        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 232, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
+        HOVER = 0xFF2D3140, TEXT = 0xFFF2F3F7, MUTED = 0xFF9296A8, W = 400, H = 248, SIDE_W = 104, ROW_H = 22, SHOWN = 9;
     private static final Runnable RELOAD = () -> Spotify.refetch = true; // look for lyrics again
     private static int tab;
     private int scroll;
@@ -24,30 +24,50 @@ final class SettingsScreen extends Screen {
     private float zoom = 1; // undoes the GUI Scale setting; the menu is laid out in its own units
     private float px = 1; // screen pixels per menu unit
     private float tabAt = tab; // where the tab highlight is while gliding
+    private float shown; // 0 to 1: the rows of a newly opened tab sliding in
+    private static final Map<String, String> HELP = Map.ofEntries(
+        help("Lyrics", "Show or hide the floating lyrics"), help("Follow view", "Lyrics move with your camera"),
+        help("Hide when zoomed", "No lyrics while you zoom in"), help("Earlier by (ms)", "Raise this if the words run late"),
+        help("Mood colors", "Color by the mood of the words"), help("Album colors", "Color from the cover art"),
+        help("Color", "Your own lyric color"), help("Color the text", "Tint the letters, not just the glow"),
+        help("Chroma", "Rainbow colors that move"), help("Unsung words %", "How bright words are before they're sung"),
+        help("Glow", "Light around the words"), help("Outline", "A dark edge for bright skies"),
+        help("Backdrop", "A strip behind each row"), help("Wavy", "Letters ride a wave"),
+        help("Bounce", "The sung word hops"), help("Fly-in words", "Words drop into place"),
+        help("Sparks", "Pixels rise off the sung word"), help("Chorus pop", "Lines sung 3+ times hit harder"),
+        help("Shrink old lines away", "Finished lines drift off"), help("Emphasis on held words", "Stress long notes"),
+        help("Line placement", "Where each new line appears"), help("Position", "Which side of you lines sit on"),
+        help("Move on screen", "Drag the lyrics and card around"), help("Card glow and bars", "Cover glow and bouncing bars"),
+        help("Next song card", "Preview of the queued song"), help("HD cover", "Sharp art instead of pixel art"),
+        help("Translation", "English under other languages"), help("Romanized lyrics", "How it sounds, in Latin letters"),
+        help("Translator", "Google is free; others need your key"), help("Lyrics source", "This one is tried first"));
+
+    private static Map.Entry<String, String> help(String label, String text) { return Map.entry(label, text); }
     private final Map<String, Float> knobs = new HashMap<>(); // the same for each switch
     private long lastFrame;
 
     /** A switch has on, a slider has get and set, anything else is a button showing value. */
-    private record Row(String label, Supplier<String> value, Runnable click, BooleanSupplier on,
+    private record Row(String label, Supplier<String> value, Runnable click, Runnable back, BooleanSupplier on,
                        int min, int max, int step, IntSupplier get, IntConsumer set) {}
 
     SettingsScreen() { super(Component.literal("Verse Halo")); }
 
     private static Row toggle(String label, BooleanSupplier on, Runnable flip) {
-        return new Row(label, null, flip, on, 0, 0, 0, null, null);
+        return new Row(label, null, flip, null, on, 0, 0, 0, null, null);
     }
 
     private static Row button(String label, Supplier<String> value, Runnable click) {
-        return new Row(label, value, click, null, 0, 0, 0, null, null);
+        return new Row(label, value, click, null, null, 0, 0, 0, null, null);
     }
 
     private static Row cycle(String label, String[] names, IntSupplier get, IntConsumer set) {
-        return button(label, () -> names[Math.floorMod(get.getAsInt(), names.length)],
-            () -> set.accept(Math.floorMod(get.getAsInt() + 1, names.length)));
+        return new Row(label, () -> names[Math.floorMod(get.getAsInt(), names.length)],
+            () -> set.accept(Math.floorMod(get.getAsInt() + 1, names.length)),
+            () -> set.accept(Math.floorMod(get.getAsInt() - 1, names.length)), null, 0, 0, 0, null, null);
     }
 
     private static Row slider(String label, int min, int max, int step, IntSupplier get, IntConsumer set) {
-        return new Row(label, null, null, null, min, max, step, get, set);
+        return new Row(label, null, null, null, null, min, max, step, get, set);
     }
 
     private List<Row> rows() {
@@ -239,6 +259,7 @@ final class SettingsScreen extends Screen {
         float glide = Math.min(1, (now - lastFrame) / 1e9f * 16);
         lastFrame = now;
         tabAt += (tab - tabAt) * glide;
+        shown += (1 - shown) * glide;
         int mx = (int) (mouseX / zoom), my = (int) (mouseY / zoom);
         g.pose().pushMatrix();
         g.pose().scale(zoom);
@@ -257,13 +278,22 @@ final class SettingsScreen extends Screen {
         label(g, TABS[tab], cx + 2, y + 12, TEXT);
         label(g, "x", x + W - 16, y + 11, MUTED);
         List<Row> all = rows(); // built once per frame: it checks the key files
-        if (all.size() > SHOWN) label(g, "scroll for more", x + W - 110, y + 12, MUTED);
+        if (all.size() > SHOWN) { // scrollbar
+            float track = SHOWN * ROW_H - 3, thumb = track * SHOWN / all.size();
+            box(g, x + W - 6, y + 30, 3, track, ROW);
+            box(g, x + W - 6, y + 30 + (track - thumb) * scroll / (all.size() - SHOWN), 3, thumb, ACCENT);
+        }
+        nowPlaying(g, x + 6, y + H - 38);
+        String help = "";
+        cx += Math.round((1 - shown) * 12);
 
         List<Row> rows = visible(all);
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
             int ry = y + 30 + i * ROW_H, end = cx + cw - 8;
-            box(g, cx, ry, cw, ROW_H - 3, in(mx, my, cx, ry, cw, ROW_H - 3) ? HOVER : ROW);
+            boolean hovered = in(mx, my, cx, ry, cw, ROW_H - 3);
+            if (hovered) help = HELP.getOrDefault(row.label(), "");
+            box(g, cx, ry, cw, ROW_H - 3, hovered ? HOVER : ROW);
             label(g, row.label(), cx + 8, ry + 6, TEXT);
             if (row.on() != null) { // switch
                 boolean on = row.on().getAsBoolean();
@@ -281,20 +311,44 @@ final class SettingsScreen extends Screen {
                 label(g, number, from - 8 - font.width(number), ry + 6, MUTED);
             } else {
                 String value = row.value().get();
-                int bw = Math.max(56, font.width(value) + 12);
+                int bw = buttonWidth(row, value);
                 box(g, end - bw, ry + 2, bw, 15, ACCENT);
                 label(g, value, end - bw / 2 - font.width(value) / 2, ry + 6, TEXT);
+                if (row.back() != null) { // a choice: it goes both ways
+                    label(g, "<", end - bw + 5, ry + 6, TEXT);
+                    label(g, ">", end - 5 - font.width(">"), ry + 6, TEXT);
+                }
             }
         }
         if (tab == 1) box(g, x + W - 44, y + 9, 18, 12, 0xFF000000 | Halo.color());
-        if (tab >= 5) { // under the key and music rows
-            String hint = tab == 7 ? "Change keys in Options, Controls"
-                : tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
-                : Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem;
-            label(g, note.isEmpty() ? hint : note, cx + 2, y + 34 + rows.size() * ROW_H, MUTED);
-        }
-        if (tab == 7) upNext(g, cx + 2, y + 34 + rows.size() * ROW_H + 16, cw - 4);
+        // one line at the bottom: what just happened, else what the hovered row does, else about the tab
+        String hint = !note.isEmpty() ? note : !help.isEmpty() ? help
+            : tab == 7 ? "Change keys in Options, Controls"
+            : tab == 6 ? (Spotify.song == null ? "Nothing playing" : Spotify.status)
+            : tab == 5 ? (Translate.problem.isEmpty() ? "Without a working key, Google is used" : Translate.problem)
+            : all.stream().anyMatch(r -> r.back() != null) ? "Click < or > to step through choices" : "";
+        label(g, hint, x + SIDE_W + 10, y + H - 13, MUTED);
+        if (tab == 7) upNext(g, cx + 2, y + 34 + rows.size() * ROW_H, cw - 4);
         g.pose().popMatrix();
+    }
+
+    private int buttonWidth(Row row, String value) { return Math.max(56, font.width(value) + (row.back() != null ? 28 : 12)); }
+
+    /** The current song, at the foot of the sidebar. */
+    private void nowPlaying(GuiGraphicsExtractor g, int x, int y) {
+        Spotify.Song song = Spotify.song;
+        if (song == null) return;
+        box(g, x, y, SIDE_W - 12, 32, ROW);
+        box(g, x + 4, y + 6, 2, 20, 0xFF000000 | Halo.color());
+        label(g, fit(song.title(), SIDE_W - 26), x + 10, y + 7, TEXT);
+        label(g, fit(song.artist(), SIDE_W - 26), x + 10, y + 18, MUTED);
+    }
+
+    private String fit(String text, int width) {
+        if (font.width(text) <= width) return text;
+        while (!text.isEmpty() && font.width(text + "...") > width)
+            text = text.substring(0, text.offsetByCodePoints(text.length(), -1));
+        return text + "...";
     }
 
     /** The queue, under the music buttons. */
@@ -309,12 +363,7 @@ final class SettingsScreen extends Screen {
             UpNext.Song next = songs.get(i);
             String song = (i + 1) + ". " + Halo.queueText(next.title())
                 + (next.artist().isEmpty() ? "" : " - " + Halo.queueText(next.artist()));
-            if (font.width(song) > width) {
-                while (!song.isEmpty() && font.width(song + "...") > width)
-                    song = song.substring(0, song.offsetByCodePoints(song.length(), -1));
-                song += "...";
-            }
-            label(g, song, x, y + 12 + i * 11, MUTED);
+            label(g, fit(song, width), x, y + 12 + i * 11, MUTED);
         }
     }
 
@@ -333,14 +382,18 @@ final class SettingsScreen extends Screen {
         double mx = e.x() / zoom, my = e.y() / zoom;
         if (in(mx, my, x + W - 22, y + 6, 18, 18)) { onClose(); return true; }
         for (int i = 0; i < TABS.length; i++)
-            if (in(mx, my, x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { tab = i; scroll = 0; note = ""; return true; }
+            if (in(mx, my, x + 6, y + 34 + i * 20, SIDE_W - 12, 18)) { if (tab != i) shown = 0; tab = i; scroll = 0; note = ""; return true; }
         List<Row> rows = visible(rows());
         for (int i = 0; i < rows.size(); i++) {
             if (!in(mx, my, cx, y + 30 + i * ROW_H, cw, ROW_H - 3)) continue;
             Row row = rows.get(i);
             if (row.set() != null) slide(dragging = row, e.x());
             else {
-                row.click().run();
+                // the left arrow of a choice steps back; anywhere else steps on
+                int end = cx + cw - 8;
+                boolean back = row.back() != null && mx < end - buttonWidth(row, row.value().get()) + 16
+                    && mx >= end - buttonWidth(row, row.value().get());
+                (back ? row.back() : row.click()).run();
                 Halo.save();
                 Halo.moved = true;
             }
