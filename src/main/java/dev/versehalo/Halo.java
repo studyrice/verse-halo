@@ -73,6 +73,7 @@ public class Halo implements ClientModInitializer {
     private static int mood = -1; // the song's mood color, or -1 if none stands out
     private List<Lrc.Line> moodLines;
     private long moodAt;
+    private Set<String> chorus = Set.of();
     private static final int BLOCKS = 24; // detail of the pixel style
     private final Cover cover = new Cover("cover"), nextCover = new Cover("next_cover");
     // where the card's media buttons were last drawn, in card units from the card's corner
@@ -98,6 +99,7 @@ public class Halo implements ClientModInitializer {
         boolean hideZoom = true, hdCover = true, shadow = true;
         boolean outline = true;
         boolean albumColor = true, moodColor = true, flyIn = true, sparks = true;
+        boolean chorusPop = true, shrinkAway = true, cardGlow = true;
         int shade = 0; // backdrop: 0 off, 1 light, 2 dark
         boolean wide = true, timeBar = true, cardBack = true;
         boolean cardControls = true, nextCard = true;
@@ -183,6 +185,7 @@ public class Halo implements ClientModInitializer {
             moodLines = s.lines();
             moodAt = System.currentTimeMillis() + 5000;
             mood = mood(moodLines);
+            chorus = Mood.chorus(moodLines.stream().map(Lrc.Line::text).toList());
         }
         card(g, mc, s);
         if (openEdit) { openEdit = false; mc.gui.setScreen(new EditScreen()); }
@@ -219,6 +222,7 @@ public class Halo implements ClientModInitializer {
         double glide = Math.min(1, (frame - lastFrame) / 1e9 * 12);
         lastFrame = frame;
         followYaw += Math.IEEEremainder(look - followYaw, 2 * Math.PI) * Math.min(1, glide * 0.7);
+        double base = unit;
         for (int i = showing.size() - 1; i >= 0; i--) { // newest sits at the anchor, older ones above
             Lrc.Line line = showing.get(i);
             float alpha = Math.min(1f, (t - line.start()) / 250f);
@@ -226,6 +230,7 @@ public class Halo implements ClientModInitializer {
             alpha = Math.clamp(alpha, 0f, 1f);
             alpha = alpha * alpha * (3 - 2 * alpha); // ease in and out
             boolean scattered = cfg.placement == 1;
+            unit = base; // placement and stacking use the full size
             Anchor at = cfg.follow ? place(head, followYaw, line)
                 : anchors.computeIfAbsent(line.start(), k -> place(head, look, line));
             if (!scattered && i < showing.size() - 1) lift += height(line) + cfg.spacing;
@@ -233,7 +238,10 @@ public class Halo implements ClientModInitializer {
             shown += (lift - shown) * glide;
             lifts.put(line.start(), shown);
             if (alpha < 0.01f) continue; // invisible: nothing to draw
-            line(g, mc, new Anchor(at.raised(shown * unit), at.up), line, t, alpha);
+            float leaving = cfg.shrinkAway ? Math.clamp((t - line.end()) / 2500f, 0f, 1f) : 0;
+            Vec3 pos = at.raised(shown * base + leaving * leaving * 0.8);
+            unit = base * (1 - 0.3 * leaving);
+            line(g, mc, new Anchor(pos, at.up), line, t, alpha);
         }
     }
 
@@ -412,6 +420,7 @@ public class Halo implements ClientModInitializer {
             g.text(mc.font, s.title(), titleX, textY + 3, 0xFF000000 | text, true);
             g.text(mc.font, s.artist(), artistX, textY + 13, 0xBB000000 | text, true);
             if (bar) timeBar(g, mc, s, textX + 5, textY + 26, textW - 10, text, px);
+            if (bar && cfg.cardGlow) equalizer(g, textX + textW / 2f, textY + 39, s.playing(), 0xFF000000 | (fromAlbum() ? accent : palette(cfg.barColor)), px);
             if (controls) {
                 buttonsX = textX + textW / 2f;
                 buttonsY = textY + info;
@@ -428,6 +437,8 @@ public class Halo implements ClientModInitializer {
         }
         if (art) {
             g.pose().translate(wide ? 0 : (w - size) / 2f, wide ? (h - size) / 2f : 0);
+            if (cfg.cardGlow) for (int i = 3; i > 0; i--) // soft, in the lyric color
+                round(g, -i * 1.5f, -i * 1.5f, size + i * 3, size + i * 3, 5 + i * 1.5f, 0x20000000 | color(), px);
             cover.draw(g, mc, s.art(), size);
         }
         g.pose().popMatrix();
@@ -464,6 +475,15 @@ public class Halo implements ClientModInitializer {
             }
         }
         g.pose().popMatrix();
+    }
+
+    /** Five bars between the two times. Decoration: they don't follow the sound. */
+    private static void equalizer(GuiGraphicsExtractor g, float x, float bottom, boolean playing, int color, float px) {
+        double now = System.currentTimeMillis() / 130.0;
+        for (int i = 0; i < 5; i++) {
+            float height = playing ? (float) (4 + 3 * Math.sin(now * (1 + i % 3 * 0.35) + i * 1.9)) : 1;
+            round(g, x - 9 + i * 4, bottom - height, 2, height, 1, color, px);
+        }
     }
 
     private static String clock(long ms) {
@@ -586,6 +606,8 @@ public class Halo implements ClientModInitializer {
                 double pop = cfg.bounce && fill > 0 && fill < 1 ? Math.sin(fill * Math.PI) : 0;
                 double mid = (x + width / 2.0) * unit;
                 float boost = emphasis(line, t, done, w, total, r == rows.size() - 1 && done + w.length() >= total);
+                if (cfg.chorusPop && cfg.emphasis > 0 && fill > 0 && fill < 1 && chorus.contains(line.text()))
+                    boost = Math.max(boost, (float) (1 - fill) * (cfg.emphasis == 2 ? 1.6f : 1));
                 float in = cfg.flyIn ? Math.clamp((t - line.start() - Math.min(index++ * 45, 400)) / 250f, 0f, 1f) : 1;
                 float landed = overshoot(in);
                 if (alpha * in >= 0.01f) {

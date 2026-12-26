@@ -15,6 +15,14 @@ final class Mood {
 
     private static Set<String> words(String list) { return Set.of(list.split(" ")); }
 
+    /** Lines sung three or more times: the hook, give or take. */
+    static Set<String> chorus(List<String> texts) {
+        Map<String, Integer> times = new HashMap<>();
+        for (String text : texts) if (!text.isBlank()) times.merge(text, 1, Integer::sum);
+        times.values().removeIf(n -> n < 3);
+        return times.keySet();
+    }
+
     /** The color for these lines of text, or -1 if no mood stands out. */
     static int color(List<String> texts, long sungMillis) {
         int[] hits = new int[COLORS.length];

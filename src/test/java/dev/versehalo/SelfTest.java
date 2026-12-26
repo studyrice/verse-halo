@@ -34,6 +34,8 @@ public final class SelfTest {
         check(Mood.color(List.of("party party", "dance"), 60_000) == 0xFF4D4D, "hype");
         check(Mood.color(List.of("the table is here"), 60_000) == -1, "no mood");
 
+        check(Mood.chorus(List.of("la", "la", "la", "verse", "verse", "")).equals(Set.of("la")), "chorus");
+
         // a server that sends half an answer and goes quiet
         try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             var quiet = new Thread(() -> {

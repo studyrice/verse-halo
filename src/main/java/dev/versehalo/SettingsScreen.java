@@ -77,6 +77,8 @@ final class SettingsScreen extends Screen {
                 toggle("Bounce", () -> c.bounce, () -> c.bounce = !c.bounce),
                 toggle("Fly-in words", () -> c.flyIn, () -> c.flyIn = !c.flyIn),
                 toggle("Sparks", () -> c.sparks, () -> c.sparks = !c.sparks),
+                toggle("Chorus pop", () -> c.chorusPop, () -> c.chorusPop = !c.chorusPop),
+                toggle("Shrink old lines away", () -> c.shrinkAway, () -> c.shrinkAway = !c.shrinkAway),
                 cycle("Emphasis on held words", new String[] {"Off", "Normal", "Strong"}, () -> c.emphasis, v -> c.emphasis = v));
             case 3 -> List.of(
                 cycle("Line placement", new String[] {"Set side", "Scattered", "Where you look"}, () -> c.placement, v -> c.placement = v),
@@ -92,6 +94,7 @@ final class SettingsScreen extends Screen {
                 toggle("Song card", () -> c.card, () -> c.card = !c.card),
                 toggle("Horizontal layout", () -> c.wide, () -> c.wide = !c.wide),
                 toggle("Time bar", () -> c.timeBar, () -> c.timeBar = !c.timeBar),
+                toggle("Card glow and bars", () -> c.cardGlow, () -> c.cardGlow = !c.cardGlow),
                 toggle("Media buttons", () -> c.cardControls, () -> c.cardControls = !c.cardControls),
                 toggle("Next song card", () -> c.nextCard, () -> c.nextCard = !c.nextCard),
                 cycle("Text color", Halo.COLOR_NAMES, () -> c.cardText, v -> c.cardText = v),
